@@ -1,0 +1,220 @@
+import type { AoEShape, CombatUnit, GridPos, Spell, TileType } from '../types.ts';
+import { CARDINAL_DIRS, inBounds, manhattan, posKey, samePos } from './iso.ts';
+
+export function isWalkableTile(tile: TileType): boolean {
+  return tile === 'floor' || tile === 'exit' || tile === 'portal';
+}
+
+export function buildOccupiedSet(units: CombatUnit[], ignoreUnitId?: string): Set<string> {
+  const set = new Set<string>();
+  for (const u of units) {
+    if (!u.alive || u.id === ignoreUnitId) continue;
+    set.add(posKey(u.pos));
+  }
+  return set;
+}
+
+/**
+ * BFS reachable cells within maxSteps, returning a map of posKey -> shortest path (excluding start).
+ */
+export function getReachableCells(
+  start: GridPos,
+  maxSteps: number,
+  tiles: TileType[][],
+  blocked: Set<string>,
+): Map<string, GridPos[]> {
+  const height = tiles.length;
+  const width = tiles[0]?.length ?? 0;
+  const visited = new Map<string, GridPos[]>();
+  const startKey = posKey(start);
+  visited.set(startKey, []);
+
+  const queue: { pos: GridPos; path: GridPos[] }[] = [{ pos: start, path: [] }];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur.path.length >= maxSteps) continue;
+
+    for (const d of CARDINAL_DIRS) {
+      const next: GridPos = { x: cur.pos.x + d.x, y: cur.pos.y + d.y };
+      if (!inBounds(next, width, height)) continue;
+      const key = posKey(next);
+      if (visited.has(key)) continue;
+      if (!isWalkableTile(tiles[next.y][next.x])) continue;
+      if (blocked.has(key)) continue;
+
+      const nextPath = [...cur.path, next];
+      visited.set(key, nextPath);
+      queue.push({ pos: next, path: nextPath });
+    }
+  }
+
+  visited.delete(startKey);
+  return visited;
+}
+
+/** Shortest path between start and goal (returns [] if unreachable or same cell). */
+export function findPath(
+  start: GridPos,
+  goal: GridPos,
+  tiles: TileType[][],
+  blocked: Set<string>,
+): GridPos[] {
+  if (samePos(start, goal)) return [];
+  const height = tiles.length;
+  const width = tiles[0]?.length ?? 0;
+  if (!inBounds(goal, width, height)) return [];
+  if (!isWalkableTile(tiles[goal.y][goal.x])) return [];
+  const goalKey = posKey(goal);
+  if (blocked.has(goalKey)) return [];
+
+  const visited = new Set<string>([posKey(start)]);
+  const queue: { pos: GridPos; path: GridPos[] }[] = [{ pos: start, path: [] }];
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    for (const d of CARDINAL_DIRS) {
+      const next: GridPos = { x: cur.pos.x + d.x, y: cur.pos.y + d.y };
+      if (!inBounds(next, width, height)) continue;
+      const key = posKey(next);
+      if (visited.has(key)) continue;
+      if (!isWalkableTile(tiles[next.y][next.x])) continue;
+      if (blocked.has(key)) continue;
+
+      const nextPath = [...cur.path, next];
+      if (key === goalKey) return nextPath;
+      visited.add(key);
+      queue.push({ pos: next, path: nextPath });
+    }
+  }
+  return [];
+}
+
+/**
+ * Checks Line of Sight between from and to.
+ * Blocked by `wall` tiles and living units (except caster & target tiles).
+ * `water` does NOT block LoS.
+ */
+export function hasLineOfSight(
+  from: GridPos,
+  to: GridPos,
+  tiles: TileType[][],
+  units: CombatUnit[],
+): boolean {
+  if (samePos(from, to)) return true;
+  const height = tiles.length;
+  const width = tiles[0]?.length ?? 0;
+
+  const blockers = new Set<string>();
+  for (const u of units) {
+    if (!u.alive) continue;
+    if (samePos(u.pos, from) || samePos(u.pos, to)) continue;
+    blockers.add(posKey(u.pos));
+  }
+
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const steps = Math.max(Math.abs(dx), Math.abs(dy)) * 8;
+  const fromKey = posKey(from);
+  const toKey = posKey(to);
+
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    const gx = Math.round(from.x + dx * t);
+    const gy = Math.round(from.y + dy * t);
+    if (!inBounds({ x: gx, y: gy }, width, height)) return false;
+    const key = `${gx},${gy}`;
+    if (key === fromKey || key === toKey) continue;
+    // Skip exact half-integer grazes only by keeping rounding stable; walls/units block cleanly
+    const tile = tiles[gy][gx];
+    if (tile === 'wall' || tile === 'void') return false;
+    if (blockers.has(key)) return false;
+  }
+  return true;
+}
+
+export function getSpellEffectiveMaxRange(spell: Spell, rangeBonus: number): number {
+  if (spell.maxRange <= 1) return spell.maxRange;
+  return spell.maxRange + rangeBonus;
+}
+
+export function isInSpellGeometry(from: GridPos, to: GridPos, spell: Spell, rangeBonus = 0): boolean {
+  const dist = manhattan(from, to);
+  const maxR = getSpellEffectiveMaxRange(spell, rangeBonus);
+  if (dist < spell.minRange || dist > maxR) return false;
+  if (spell.rangeType === 'linear') {
+    return from.x === to.x || from.y === to.y;
+  }
+  if (spell.rangeType === 'diagonal') {
+    return Math.abs(from.x - to.x) === Math.abs(from.y - to.y);
+  }
+  return true;
+}
+
+export interface RangeCellInfo {
+  pos: GridPos;
+  inLoS: boolean;
+}
+
+export function getSpellRangeCells(
+  caster: CombatUnit,
+  spell: Spell,
+  tiles: TileType[][],
+  units: CombatUnit[],
+): RangeCellInfo[] {
+  const height = tiles.length;
+  const width = tiles[0]?.length ?? 0;
+  const cells: RangeCellInfo[] = [];
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const pos = { x, y };
+      if (!isInSpellGeometry(caster.pos, pos, spell, caster.rangeBonus)) continue;
+      if (tiles[y][x] === 'wall' || tiles[y][x] === 'void') continue;
+      if (spell.targetKind === 'empty' && !isWalkableTile(tiles[y][x])) continue;
+      const inLoS = !spell.requiresLoS || hasLineOfSight(caster.pos, pos, tiles, units);
+      cells.push({ pos, inLoS });
+    }
+  }
+  return cells;
+}
+
+export function getAoECells(
+  casterPos: GridPos,
+  targetPos: GridPos,
+  shape: AoEShape,
+  width: number,
+  height: number,
+): GridPos[] {
+  const raw: GridPos[] = [];
+  switch (shape) {
+    case 'single':
+      raw.push(targetPos);
+      break;
+    case 'cross1':
+      raw.push(targetPos);
+      for (const d of CARDINAL_DIRS) raw.push({ x: targetPos.x + d.x, y: targetPos.y + d.y });
+      break;
+    case 'ring1':
+      for (const d of CARDINAL_DIRS) raw.push({ x: targetPos.x + d.x, y: targetPos.y + d.y });
+      break;
+    case 'circle1':
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (Math.abs(dx) + Math.abs(dy) <= 1) {
+            raw.push({ x: targetPos.x + dx, y: targetPos.y + dy });
+          }
+        }
+      }
+      break;
+    case 'line2': {
+      const dx = Math.sign(targetPos.x - casterPos.x);
+      const dy = Math.sign(targetPos.y - casterPos.y);
+      raw.push(targetPos);
+      if (dx !== 0 || dy !== 0) {
+        raw.push({ x: targetPos.x + dx, y: targetPos.y + dy });
+      }
+      break;
+    }
+  }
+  return raw.filter((p) => inBounds(p, width, height));
+}
