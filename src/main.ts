@@ -1,42 +1,60 @@
 import { SoundEngine } from './audio.ts';
+import { pickMysteryEvent } from './data/events.ts';
 import { HUB_MAPS } from './data/hubMaps.ts';
-import { SPELLS } from './data/spells.ts';
-import { chooseNextEnemyAction } from './engine/ai.ts';
+import { CRAFTING_RECIPES, rollLootItem } from './data/items.ts';
+import { getScaledSpell } from './data/spells.ts';
+import { chooseNextAlliedSummonAction, chooseNextEnemyAction } from './engine/ai.ts';
 import {
   calcArmorMitigationPct,
   castSpell,
   endTurn,
   getActiveUnit,
   getEnemyThreatCells,
+  getReachableCellsForUnit,
   getUnitAt,
+  isHeavyLocker,
   moveUnit,
   placeOrSwapHeroInPrep,
   previewSpellEffect,
   startCombat,
+  statusLabel,
 } from './engine/combat.ts';
 import {
   calcRoomRewards,
   generateDungeonRoom,
   rollBlessingChoices,
-  TOTAL_DUNGEON_ROOMS,
+  type DungeonRoomOptions,
 } from './engine/dungeon.ts';
 import {
-  buildOccupiedSet,
+  advanceToNode,
+  applyPartyHpPctDelta,
+  applyPostFightRecovery,
+  generateExpeditionMap,
+  initRunHeroHp,
+  markCurrentNodeCleared,
+  TOTAL_EXPEDITION_LAYERS,
+} from './engine/expedition.ts';
+import {
   findPath,
   getAoECells,
-  getReachableCells,
   getSpellRangeCells,
 } from './engine/grid.ts';
 import { gridToScreen, inBounds, posKey, samePos, screenToGrid } from './engine/iso.ts';
 import {
+  addMaterials,
   buyShopItem,
+  craftRecipeBatch,
   equipItem,
-  grantPartyXp,
+  grantRosterXp,
   recordDungeonClearForQuests,
   recordKillsForQuests,
+  resetHeroSpellRanks,
+  salvageInventoryItem,
   sellInventoryItem,
+  toggleRosterHero,
   turnInQuest,
   unequipItem,
+  upgradeHeroSpell,
 } from './engine/progression.ts';
 import { clearSave, createInitialSave, loadSave, persistSave } from './engine/save.ts';
 import {
@@ -47,7 +65,19 @@ import {
   type SpellVfx,
 } from './render/canvasRenderer.ts';
 import { createDefaultAnim, type UnitAnimState } from './render/sprites.ts';
-import type { Blessing, CombatEvent, CombatState, GearItem, GridPos, SaveState } from './types.ts';
+import type {
+  Blessing,
+  CombatEvent,
+  CombatState,
+  DifficultyId,
+  DungeonId,
+  ExpeditionMap,
+  GearItem,
+  GridPos,
+  MaterialId,
+  MysteryEvent,
+  SaveState,
+} from './types.ts';
 import { HudView } from './ui/hud.ts';
 
 class GameApp {
@@ -70,12 +100,20 @@ class GameApp {
 
   // Run & Combat state
   private combat: CombatState | null = null;
+  private expeditionMap: ExpeditionMap | null = null;
+  private runDungeonId: DungeonId = 'wooling_hollow';
+  private runDifficulty: DifficultyId = 'normal';
+  private runHeroHp: Record<string, number> = {};
+  private usedEventIds: string[] = [];
+  private activeEvent: MysteryEvent | null = null;
+  private modalLocked = false;
+  private pendingMapOpen = false;
   private runBlessings: Blessing[] = [];
   private runGold = 0;
   private runXp = 0;
   private runLoot: GearItem[] = [];
+  private runMaterials: Partial<Record<MaterialId, number>> = {};
   private runKills = 0;
-  private pendingRoomAdvance = false;
 
   private selectedSpellId: string | null = null;
   private selectedPrepHeroId: string | null = null;
@@ -118,7 +156,7 @@ class GameApp {
     this.canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
     this.renderer = new CanvasRenderer(this.canvas);
     this.hud = new HudView({
-      onOpenParty: () => this.openModal(() => this.hud.openPartyModal(this.save)),
+      onOpenParty: () => this.openModal(() => this.hud.openPartyModal(this.save, undefined, this.mode === 'combat')),
       onOpenQuests: () => this.openModal(() => this.hud.openQuestModal(this.save)),
       onToggleMute: () => {
         this.save.muted = !this.save.muted;
@@ -165,7 +203,14 @@ class GameApp {
         this.renderer.resetCamera();
         this.refreshHud();
       },
-      onEnterDungeon: () => this.startNewRun(),
+      onEnterDungeon: (dungeonId, difficulty) => {
+        if (this.save.party.length !== 4) {
+          this.hud.showToast('Pick 4 active heroes in Party → Roster first.');
+          return;
+        }
+        if (dungeonId && difficulty) this.startNewRun(dungeonId, difficulty);
+        else this.openModal(() => this.hud.openExpeditionLauncher());
+      },
       onSelectSpell: (spellId) => {
         this.sound.play('click');
         this.selectedSpellId = spellId;
@@ -232,21 +277,81 @@ class GameApp {
           this.refreshHud();
         }
       },
+      onSalvageItem: (idx) => {
+        const res = salvageInventoryItem(this.save, idx);
+        if (res) {
+          persistSave(this.save);
+          this.sound.play('click');
+          this.hud.showToast(`Salvaged ${res.itemName} (+${res.dust} Forge Dust)`);
+          this.refreshHud();
+        }
+      },
+      onCraftRecipe: (itemId, qty = 1) => {
+        const recipe = CRAFTING_RECIPES.find((r) => r.itemId === itemId);
+        if (!recipe) return;
+        const items = craftRecipeBatch(this.save, recipe, qty);
+        if (items.length > 0) {
+          persistSave(this.save);
+          this.sound.play('victory');
+          this.hud.showToast(
+            items.length > 1
+              ? `Forged ${items.length}× ${items[0].name}!`
+              : `Forged ${items[0].name}!`,
+          );
+          this.refreshHud();
+        }
+      },
+      onUpgradeSpell: (heroId, spellId) => {
+        const hero = this.save.party.find((h) => h.id === heroId);
+        if (hero && upgradeHeroSpell(hero, spellId)) {
+          persistSave(this.save);
+          this.sound.play('heal');
+          this.hud.showToast(`${hero.name} upgraded spell to Rank ${hero.spellRanks?.[spellId] ?? 2}!`);
+          this.refreshHud();
+        }
+      },
+      onRespecSpells: (heroId) => {
+        if (this.mode === 'combat') return;
+        const hero = this.save.party.find((h) => h.id === heroId);
+        if (hero) {
+          resetHeroSpellRanks(hero);
+          persistSave(this.save);
+          this.sound.play('click');
+          this.hud.showToast(`Reset ${hero.name}'s spell ranks.`);
+          this.refreshHud();
+        }
+      },
+      onToggleRosterHero: (heroId) => {
+        if (this.mode === 'combat') return;
+        if (toggleRosterHero(this.save, heroId)) {
+          persistSave(this.save);
+          this.sound.play('click');
+          this.refreshHud();
+        }
+      },
       onPickBlessing: (blessing) => {
         this.runBlessings.push(blessing);
         this.sound.play('heal');
-        this.closeModal();
         this.hud.showToast(`Blessing gained: ${blessing.name}`);
-        if (this.pendingRoomAdvance && this.combat) {
-          this.pendingRoomAdvance = false;
-          this.startRoom(this.combat.roomIndex + 1);
+        if (this.pendingMapOpen && this.expeditionMap) {
+          this.pendingMapOpen = false;
+          this.openExpeditionMapView(false);
+        } else {
+          this.closeModal();
         }
       },
       onReturnToHub: () => this.exitToHub(false),
       onNextRoom: () => {
-        if (this.combat) this.startRoom(this.combat.roomIndex + 1);
+        if (this.expeditionMap) this.openExpeditionMapView(false);
       },
       onRestartDungeon: () => this.startNewRun(),
+      onOpenExpeditionMap: () => {
+        if (this.expeditionMap) this.openExpeditionMapView(true);
+      },
+      onSelectMapNode: (nodeId) => this.handleSelectMapNode(nodeId),
+      onCampfireRest: () => this.handleCampfireRest(),
+      onCampfireSharpen: () => this.handleCampfireSharpen(),
+      onSelectEventChoice: (idx) => this.handleSelectEventChoice(idx),
     });
 
     this.bindEvents();
@@ -335,7 +440,7 @@ class GameApp {
 
     window.addEventListener('keydown', (e) => {
       if (this.modalOpen) {
-        if (e.key === 'Escape') this.closeModal();
+        if (e.key === 'Escape' && !this.modalLocked) this.closeModal();
         return;
       }
       if (this.mode !== 'combat' || !this.combat || this.enemyActing) return;
@@ -354,7 +459,7 @@ class GameApp {
         this.refreshHud();
         return;
       }
-      const idx = ['1', '2', '3', '4'].indexOf(e.key);
+      const idx = ['1', '2', '3', '4', '5', '6'].indexOf(e.key);
       if (idx >= 0 && this.combat.phase === 'active') {
         const active = getActiveUnit(this.combat);
         if (active && active.team === 'player' && active.spellIds[idx]) {
@@ -379,11 +484,17 @@ class GameApp {
     }
     const sh = u.shield > 0 ? ` • 🛡 ${u.shield}` : '';
     const mit = calcArmorMitigationPct(u.armor);
+    const heavyTag = isHeavyLocker(u) ? ` • 🔒 Heavy Lock` : '';
+    const phaseTag = u.isBoss && u.bossPhase === 2 ? ` • 🔥 PHASE 2` : '';
+    const statusHtml =
+      u.statuses.length > 0
+        ? `<div class="inspect-kit">${u.statuses.map((s) => `${statusLabel(s.kind, s.value)} (${s.turnsLeft}t)`).join(' • ')}</div>`
+        : '';
     let kitHtml = '';
     if (u.team === 'enemy') {
       const kit = u.spellIds
-        .map((id) => SPELLS[id])
-        .filter(Boolean)
+        .map((id) => getScaledSpell(id, u.spellRanks?.[id] ?? 1))
+        .filter((s): s is NonNullable<typeof s> => Boolean(s))
         .map((s) => {
           const dmgEff = s.effects.find((e) => e.kind === 'damage');
           const healEff = s.effects.find((e) => e.kind === 'heal');
@@ -398,12 +509,13 @@ class GameApp {
       if (kit) kitHtml = `<div class="inspect-kit">${kit}</div>`;
     }
     this.hud.setInspectUnit(
-      `<div class="inspect-pill-row"><span>${u.name}</span><span>❤ ${u.hp}/${u.maxHp}${sh}</span><span>⚡ ${u.ap} AP</span><span>🥾 ${u.mp} MP</span><span>🛡 ${u.armor} Armor (-${mit}%)</span></div>${kitHtml}`,
+      `<div class="inspect-pill-row"><span>${u.name}${phaseTag}</span><span>❤ ${u.hp}/${u.maxHp}${sh}</span><span>⚡ ${u.ap} AP</span><span>🥾 ${u.mp} MP</span><span>🛡 ${u.armor} Armor (-${mit}%)${heavyTag}</span></div>${statusHtml}${kitHtml}`,
     );
   }
 
-  private openModal(fn: () => void): void {
+  private openModal(fn: () => void, locked = false): void {
     this.modalOpen = true;
+    this.modalLocked = locked;
     this.hoverCell = null;
     this.hoveredTimelineUnitId = null;
     this.hoveredBoardUnitId = null;
@@ -414,6 +526,7 @@ class GameApp {
 
   private closeModal(): void {
     this.modalOpen = false;
+    this.modalLocked = false;
     this.hud.closeModal();
     this.refreshHud();
   }
@@ -468,7 +581,7 @@ class GameApp {
 
     if (map.portal && samePos(map.portal.pos, cell)) {
       if (Math.abs(this.save.hubPos.x - cell.x) + Math.abs(this.save.hubPos.y - cell.y) <= 1) {
-        this.startNewRun();
+        this.openModal(() => this.hud.openExpeditionLauncher());
         return;
       }
       const blocked = new Set(map.npcs.map((n) => posKey(n.pos)));
@@ -488,19 +601,152 @@ class GameApp {
     }
   }
 
-  private startNewRun(): void {
+  private startNewRun(dungeonId: DungeonId = this.runDungeonId, difficulty: DifficultyId = this.runDifficulty): void {
     this.runToken += 1;
-    this.closeModal();
+    this.runDungeonId = dungeonId;
+    this.runDifficulty = difficulty;
+    this.enemyActing = false;
+    this.combat = null;
+    this.mode = 'hub';
     this.runBlessings = [];
     this.runGold = 0;
     this.runXp = 0;
     this.runLoot = [];
+    this.runMaterials = {};
     this.runKills = 0;
-    this.pendingRoomAdvance = false;
-    this.startRoom(0);
+    this.usedEventIds = [];
+    this.activeEvent = null;
+    this.pendingMapOpen = false;
+    this.expeditionMap = generateExpeditionMap(dungeonId, difficulty);
+    this.runHeroHp = initRunHeroHp(this.save.party, this.runBlessings);
+    this.sound.play('turn');
+    this.openExpeditionMapView(false);
   }
 
-  private startRoom(roomIndex: number): void {
+  private openExpeditionMapView(readOnly: boolean): void {
+    if (!this.expeditionMap) return;
+    const map = this.expeditionMap;
+    this.openModal(
+      () => this.hud.openExpeditionMap(map, this.save.party, this.runBlessings, this.runHeroHp, readOnly),
+      !readOnly,
+    );
+  }
+
+  private handleSelectMapNode(nodeId: string): void {
+    if (!this.expeditionMap) return;
+    const node = advanceToNode(this.expeditionMap, nodeId);
+    if (!node) return;
+    this.sound.play('click');
+
+    if (node.kind === 'skirmish' || node.kind === 'elite' || node.kind === 'boss') {
+      this.closeModal();
+      this.startRoom(node.layer, {
+        isElite: node.kind === 'elite',
+        isBoss: node.kind === 'boss',
+        heroHp: this.runHeroHp,
+        roomName: node.title,
+        totalRooms: TOTAL_EXPEDITION_LAYERS,
+        dungeonId: this.runDungeonId,
+        difficulty: this.runDifficulty,
+      });
+    } else if (node.kind === 'campfire') {
+      this.openModal(
+        () => this.hud.openCampfireModal(this.save.party, this.runBlessings, this.runHeroHp),
+        true,
+      );
+    } else if (node.kind === 'event') {
+      const ev = pickMysteryEvent(this.usedEventIds);
+      this.usedEventIds.push(ev.id);
+      this.activeEvent = ev;
+      this.openModal(() => this.hud.openEventModal(ev, this.save.gold), true);
+    }
+  }
+
+  private handleCampfireRest(): void {
+    if (!this.expeditionMap) return;
+    this.runHeroHp = applyPartyHpPctDelta(this.runHeroHp, this.save.party, this.runBlessings, 0.45);
+    markCurrentNodeCleared(this.expeditionMap);
+    this.sound.play('heal');
+    this.hud.showToast('Party rested (+45% HP).');
+    this.openExpeditionMapView(false);
+  }
+
+  private handleCampfireSharpen(): void {
+    if (!this.expeditionMap) return;
+    markCurrentNodeCleared(this.expeditionMap);
+    this.pendingMapOpen = true;
+    const choices = rollBlessingChoices(this.runBlessings.map((b) => b.id));
+    this.openModal(
+      () =>
+        this.hud.openBlessingDraft(
+          0,
+          TOTAL_EXPEDITION_LAYERS,
+          choices,
+          0,
+          0,
+          null,
+          [],
+          '🔥 Campfire — Choose a Blessing',
+        ),
+      true,
+    );
+  }
+
+  private handleSelectEventChoice(choiceIdx: number): void {
+    if (!this.expeditionMap || !this.activeEvent) return;
+    const choice = this.activeEvent.choices[choiceIdx];
+    if (!choice) return;
+    if (choice.goldDelta && choice.goldDelta < 0 && this.save.gold < -choice.goldDelta) return;
+
+    if (choice.goldDelta) {
+      this.save.gold = Math.max(0, this.save.gold + choice.goldDelta);
+      if (choice.goldDelta > 0) this.runGold += choice.goldDelta;
+    }
+    if (choice.hpPctDelta) {
+      this.runHeroHp = applyPartyHpPctDelta(
+        this.runHeroHp,
+        this.save.party,
+        this.runBlessings,
+        choice.hpPctDelta,
+      );
+    }
+    let lootMsg = '';
+    if (choice.grantLoot) {
+      const layer = this.expeditionMap.nodes.find((n) => n.id === this.expeditionMap!.currentNodeId)?.layer ?? 1;
+      const item = rollLootItem(layer, true);
+      this.save.inventory.push(item);
+      this.runLoot.push(item);
+      lootMsg = ` (+${item.name})`;
+    }
+    markCurrentNodeCleared(this.expeditionMap);
+    persistSave(this.save);
+    this.sound.play(choice.hpPctDelta && choice.hpPctDelta < 0 ? 'hit' : 'click');
+    this.hud.showToast(`${choice.label}${lootMsg}`);
+    this.activeEvent = null;
+
+    if (choice.grantBlessing) {
+      this.pendingMapOpen = true;
+      const choices = rollBlessingChoices(this.runBlessings.map((b) => b.id));
+      this.openModal(
+        () =>
+          this.hud.openBlessingDraft(
+            0,
+            TOTAL_EXPEDITION_LAYERS,
+            choices,
+            0,
+            0,
+            null,
+            [],
+            '✨ Event Reward — Choose a Blessing',
+          ),
+        true,
+      );
+    } else {
+      this.openExpeditionMapView(false);
+    }
+  }
+
+  private startRoom(roomIndex: number, opts?: DungeonRoomOptions): void {
     this.mode = 'combat';
     this.enemyActing = false;
     this.selectedSpellId = null;
@@ -517,7 +763,7 @@ class GameApp {
     this.renderer.panX = 0;
     this.renderer.panY = 0;
 
-    this.combat = generateDungeonRoom(roomIndex, this.save.party, this.runBlessings);
+    this.combat = generateDungeonRoom(roomIndex, this.save.party, this.runBlessings, opts);
     this.sound.setTrack(this.combat.isBossRoom ? 'boss' : 'dungeon');
     this.unitVisualPos.clear();
     this.unitAnims.clear();
@@ -536,6 +782,10 @@ class GameApp {
   private exitToHub(showRetreatToast: boolean): void {
     this.runToken += 1;
     this.combat = null;
+    this.expeditionMap = null;
+    this.runHeroHp = {};
+    this.activeEvent = null;
+    this.pendingMapOpen = false;
     this.enemyActing = false;
     this.mode = 'hub';
     this.runBlessings = [];
@@ -615,7 +865,7 @@ class GameApp {
       const res = castSpell(state, active.id, this.selectedSpellId, cell);
       if (res.ok) {
         this.processCombatEvents(res.events);
-        const spell = SPELLS[this.selectedSpellId];
+        const spell = getScaledSpell(this.selectedSpellId, active.spellRanks?.[this.selectedSpellId] ?? 1);
         if (active.ap < (spell?.apCost ?? 99) || (active.cooldowns[this.selectedSpellId] ?? 0) > 0) {
           this.selectedSpellId = null;
         }
@@ -655,7 +905,8 @@ class GameApp {
   private maybeTriggerEnemyTurn(): void {
     if (!this.combat || this.combat.phase !== 'active') return;
     const active = getActiveUnit(this.combat);
-    if (!active || active.team !== 'enemy') return;
+    if (!active) return;
+    if (active.team !== 'enemy' && !active.isSummon) return;
     this.enemyActing = true;
     this.refreshHud();
     const token = this.runToken;
@@ -666,9 +917,11 @@ class GameApp {
     await sleep(360);
     while (token === this.runToken && this.combat && this.combat.phase === 'active') {
       const active = getActiveUnit(this.combat);
-      if (!active || active.team !== 'enemy') break;
+      if (!active || (active.team !== 'enemy' && !active.isSummon)) break;
 
-      const action = chooseNextEnemyAction(this.combat);
+      const action = active.isSummon
+        ? chooseNextAlliedSummonAction(this.combat)
+        : chooseNextEnemyAction(this.combat);
       if (!action) break;
 
       if (action.kind === 'move') {
@@ -701,7 +954,7 @@ class GameApp {
     this.refreshHud();
 
     const next = getActiveUnit(this.combat);
-    if (next && next.team === 'enemy' && this.combat.phase === 'active') {
+    if (next && (next.team === 'enemy' || next.isSummon) && this.combat.phase === 'active') {
       this.maybeTriggerEnemyTurn();
     } else if (next && next.team === 'player') {
       this.sound.play('turn');
@@ -717,42 +970,60 @@ class GameApp {
       this.save.gold += rewards.gold;
       this.runGold += rewards.gold;
       this.runXp += rewards.xp;
-      const levelUps = grantPartyXp(this.save.party, rewards.xp).map((l) => `${l.name} Lv.${l.newLevel}`);
+      const levelUps = grantRosterXp(this.save, rewards.xp).map((l) => `${l.name} Lv.${l.newLevel}`);
       if (rewards.loot) {
         this.save.inventory.push(rewards.loot);
         this.runLoot.push(rewards.loot);
       }
+      addMaterials(this.save, rewards.materials);
+      for (const [k, v] of Object.entries(rewards.materials)) {
+        const id = k as MaterialId;
+        if (typeof v === 'number' && v > 0) {
+          this.runMaterials[id] = (this.runMaterials[id] ?? 0) + v;
+        }
+      }
       recordKillsForQuests(this.save, state.defeatedEnemies);
       this.runKills += state.defeatedEnemies.length;
+      this.runHeroHp = applyPostFightRecovery(this.runHeroHp, this.save.party, this.runBlessings, state);
+      if (this.expeditionMap) {
+        markCurrentNodeCleared(this.expeditionMap);
+      }
 
       if (state.isBossRoom) {
         recordDungeonClearForQuests(this.save);
         persistSave(this.save);
-        this.openModal(() =>
-          this.hud.openRunSummary(
-            true,
-            TOTAL_DUNGEON_ROOMS,
-            TOTAL_DUNGEON_ROOMS,
-            this.runGold,
-            this.runXp,
-            this.runLoot,
-            this.runKills,
-          ),
+        this.openModal(
+          () =>
+            this.hud.openRunSummary(
+              true,
+              TOTAL_EXPEDITION_LAYERS,
+              TOTAL_EXPEDITION_LAYERS,
+              this.runGold,
+              this.runXp,
+              this.runLoot,
+              this.runKills,
+              this.runMaterials,
+            ),
+          true,
         );
       } else {
         persistSave(this.save);
-        this.pendingRoomAdvance = true;
+        this.pendingMapOpen = true;
         const choices = rollBlessingChoices(this.runBlessings.map((b) => b.id));
-        this.openModal(() =>
-          this.hud.openBlessingDraft(
-            state.roomIndex + 1,
-            TOTAL_DUNGEON_ROOMS,
-            choices,
-            rewards.gold,
-            rewards.xp,
-            rewards.loot,
-            levelUps,
-          ),
+        this.openModal(
+          () =>
+            this.hud.openBlessingDraft(
+              state.roomIndex + 1,
+              state.totalRooms,
+              choices,
+              rewards.gold,
+              rewards.xp,
+              rewards.loot,
+              levelUps,
+              undefined,
+              rewards.materials,
+            ),
+          true,
         );
       }
       return true;
@@ -765,16 +1036,19 @@ class GameApp {
       recordKillsForQuests(this.save, state.defeatedEnemies);
       this.runKills += state.defeatedEnemies.length;
       persistSave(this.save);
-      this.openModal(() =>
-        this.hud.openRunSummary(
-          false,
-          state.roomIndex + 1,
-          TOTAL_DUNGEON_ROOMS,
-          this.runGold,
-          this.runXp,
-          this.runLoot,
-          this.runKills,
-        ),
+      this.openModal(
+        () =>
+          this.hud.openRunSummary(
+            false,
+            state.roomIndex + 1,
+            state.totalRooms,
+            this.runGold,
+            this.runXp,
+            this.runLoot,
+            this.runKills,
+            this.runMaterials,
+          ),
+        true,
       );
       return true;
     }
@@ -791,7 +1065,7 @@ class GameApp {
       if (ev.type === 'log') {
         this.pushLog(ev.text, 'info');
       } else if (ev.type === 'spell') {
-        const spell = SPELLS[ev.spellId];
+        const spell = getScaledSpell(ev.spellId);
         const casterAnim = this.unitAnims.get(ev.casterId);
         if (casterAnim) {
           const fromSc = gridToScreen(ev.from, this.renderer.iso);
@@ -830,7 +1104,13 @@ class GameApp {
         const total = ev.amount + ev.shieldAbsorbed;
         const unitName = this.combat?.units.find((u) => u.id === ev.unitId)?.name ?? 'Unit';
         const color =
-          ev.damageType === 'collision' ? '#f39c12' : ev.damageType === 'magical' ? '#85c1e9' : '#ff6b6b';
+          ev.damageType === 'poison'
+            ? '#22c55e'
+            : ev.damageType === 'collision'
+              ? '#f39c12'
+              : ev.damageType === 'magical'
+                ? '#85c1e9'
+                : '#ff6b6b';
         this.floatingTexts.push({
           x: sc.x + (Math.random() - 0.5) * 14,
           y: sc.y - 48,
@@ -886,6 +1166,63 @@ class GameApp {
           maxLife: 1.0,
         });
         this.pushLog(`${unitName} gained ${ev.label}`, 'buff');
+      } else if (ev.type === 'status') {
+        const sc = gridToScreen(ev.pos, this.renderer.iso);
+        this.floatingTexts.push({
+          x: sc.x,
+          y: sc.y - 58,
+          text: ev.label,
+          color: ev.color,
+          life: 1.05,
+          maxLife: 1.05,
+        });
+      } else if (ev.type === 'zone_place') {
+        const sc = gridToScreen(ev.pos, this.renderer.iso);
+        this.floatingTexts.push({
+          x: sc.x,
+          y: sc.y - 38,
+          text: ev.name,
+          color: ev.zoneKind === 'trap' ? '#f59e0b' : '#c084fc',
+          life: 0.9,
+          maxLife: 0.9,
+        });
+        this.sound.play('shield');
+      } else if (ev.type === 'zone_trigger') {
+        const sc = gridToScreen(ev.pos, this.renderer.iso);
+        this.floatingTexts.push({
+          x: sc.x,
+          y: sc.y - 42,
+          text: `⚡ ${ev.name}`,
+          color: '#fde047',
+          life: 0.95,
+          maxLife: 0.95,
+        });
+        this.sound.play(ev.zoneKind === 'trap' ? 'slam' : 'magic');
+      } else if (ev.type === 'tackle') {
+        const sc = gridToScreen(ev.pos, this.renderer.iso);
+        this.floatingTexts.push({
+          x: sc.x,
+          y: sc.y - 60,
+          text: `🔒 -${ev.mpTax}MP -${ev.apTax}AP`,
+          color: '#fbbf24',
+          life: 1.0,
+          maxLife: 1.0,
+        });
+      } else if (ev.type === 'boss_phase') {
+        const sc = gridToScreen(ev.pos, this.renderer.iso);
+        this.floatingTexts.push({
+          x: sc.x,
+          y: sc.y - 72,
+          text: ev.label,
+          color: '#f59e0b',
+          life: 1.4,
+          maxLife: 1.4,
+        });
+        this.hud.showTurnBanner('👑 Royal Gobking enters Phase 2!', true);
+        this.sound.play('slam');
+        this.shakeTimer = 0.35;
+        this.shakeIntensity = 7;
+        this.spawnParticles(sc.x, sc.y - 26, '#f59e0b', 18);
       } else if (ev.type === 'death') {
         const u = this.combat?.units.find((x) => x.id === ev.unitId);
         if (u) {
@@ -1106,9 +1443,10 @@ class GameApp {
     const state = this.combat!;
     const active = state.phase === 'active' ? getActiveUnit(state) : undefined;
     const isPlayerActive = Boolean(active && active.team === 'player' && !this.enemyActing);
-    const spell = isPlayerActive && this.selectedSpellId ? SPELLS[this.selectedSpellId] ?? null : null;
+    const spell = isPlayerActive && active && this.selectedSpellId ? getScaledSpell(this.selectedSpellId, active.spellRanks?.[this.selectedSpellId] ?? 1) ?? null : null;
 
     let reachableCells: Map<string, GridPos[]> | undefined;
+    let hoverLock = null;
     let hoverPath: GridPos[] | undefined;
     let rangeCells = undefined;
     let hoverAoE: GridPos[] | undefined;
@@ -1134,8 +1472,9 @@ class GameApp {
           }
         }
       } else if (active.mp > 0) {
-        const blocked = buildOccupiedSet(state.units, active.id);
-        reachableCells = getReachableCells(active.pos, active.mp, state.tiles, blocked);
+        const res = getReachableCellsForUnit(state, active);
+        reachableCells = res.cells;
+        hoverLock = res.lock;
         if (this.hoverCell) {
           hoverPath = reachableCells.get(posKey(this.hoverCell));
         }
@@ -1152,6 +1491,7 @@ class GameApp {
       enemyThreat,
       selectedPrepHeroId: this.selectedPrepHeroId,
       reachableCells,
+      hoverLock,
       hoverPath,
       rangeCells,
       hoverAoE,

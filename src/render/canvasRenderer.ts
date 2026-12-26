@@ -1,11 +1,12 @@
 import { gridToScreen, posKey, samePos, type IsoConfig } from '../engine/iso.ts';
-import type { RangeCellInfo } from '../engine/grid.ts';
-import type { SpellPreviewItem } from '../engine/combat.ts';
+import { getPathMoveCost, type RangeCellInfo } from '../engine/grid.ts';
+import type { LockPenalty, SpellPreviewItem } from '../engine/combat.ts';
 import type { CombatState, CombatUnit, GridPos, HubMap, HubNpc, Quest, Spell, TileType } from '../types.ts';
 import {
   createDefaultAnim,
   drawArticulatedEnemy,
   drawArticulatedHero,
+  drawArticulatedSummon,
   drawDetailedNpc,
   type UnitAnimState,
 } from './sprites.ts';
@@ -65,6 +66,7 @@ export interface RenderContextData {
   enemyThreat?: { moveCells: GridPos[]; attackCells: GridPos[] } | null;
   selectedPrepHeroId?: string | null;
   reachableCells?: Map<string, GridPos[]>;
+  hoverLock?: LockPenalty | null;
   hoverPath?: GridPos[];
   rangeCells?: RangeCellInfo[];
   hoverAoE?: GridPos[];
@@ -344,6 +346,7 @@ export class CanvasRenderer {
     isHub: boolean,
     roomIndex: number,
     isPathHint = false,
+    isBog = false,
   ): void {
     const { x: cx, y: cy } = gridToScreen({ x, y }, this.iso);
     const hw = this.iso.tileW / 2;
@@ -357,11 +360,13 @@ export class CanvasRenderer {
     const isBoss = roomIndex === 4;
     const isShaman = roomIndex === 3;
     const isOutpost = roomIndex === 2;
-    const isCarpet = isBoss && y >= 4 && y <= 6 && x >= 2 && x <= 8;
+    const isCarpet = isBoss && !isBog && y >= 4 && y <= 6 && x >= 2 && x <= 8;
 
     let topFill: string;
     if (tile === 'water') {
-      topFill = checker ? '#3a95cc' : '#3184b8';
+      topFill = isBog ? (checker ? '#584478' : '#4a3868') : (checker ? '#3a95cc' : '#3184b8');
+    } else if (tile === 'mud') {
+      topFill = checker ? '#6b5b36' : '#5e4f2e';
     } else if (tile === 'exit') {
       topFill = '#f4d35e';
     } else if (tile === 'portal') {
@@ -370,6 +375,10 @@ export class CanvasRenderer {
       topFill = checker ? '#a93226' : '#922b21';
     } else if (isPathHint) {
       topFill = checker ? '#dfd2b5' : '#d2c29d';
+    } else if (isBog) {
+      topFill = isBoss
+        ? (checker ? '#556e5e' : '#4a6152')
+        : (checker ? '#5d7c63' : '#527058');
     } else if (isBoss) {
       topFill = checker ? '#d8c8a2' : '#cbb992';
     } else if (isShaman) {
@@ -382,7 +391,23 @@ export class CanvasRenderer {
       topFill = checker ? '#b8d97c' : '#aacb6e';
     }
 
-    this.drawDiamond(cx, cy, topFill, isCarpet ? '#d4ac0d' : 'rgba(54, 48, 32, 0.2)', isCarpet ? 1.4 : 1);
+    this.drawDiamond(cx, cy, topFill, isCarpet ? '#d4ac0d' : tile === 'mud' ? 'rgba(42, 34, 18, 0.45)' : 'rgba(54, 48, 32, 0.2)', isCarpet ? 1.4 : 1);
+
+    if (tile === 'mud') {
+      const bubble = Math.sin(time * 2.4 + x * 1.9 + y * 2.3) * 0.6;
+      ctx.fillStyle = 'rgba(132, 204, 22, 0.26)';
+      ctx.beginPath();
+      ctx.ellipse(cx - 5, cy + 1, 5.5, 2.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(38, 30, 14, 0.35)';
+      ctx.beginPath();
+      ctx.arc(cx + 6, cy - 1 + bubble, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(190, 242, 100, 0.45)';
+      ctx.beginPath();
+      ctx.arc(cx + 5.2, cy - 1.8 + bubble, 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // Town cobblestone plaza detail
     if (isPathHint && isHub && tile === 'floor') {
@@ -725,7 +750,7 @@ export class CanvasRenderer {
     // Hub lanterns
     const lanternSpots =
       map.id === 'town_square'
-        ? [{ x: 4, y: 4 }, { x: 10, y: 4 }]
+        ? [{ x: 5, y: 4 }, { x: 10, y: 4 }]
         : [{ x: 1, y: 4 }, { x: 8, y: 4 }];
     for (const lp of lanternSpots) {
       drawables.push({
@@ -774,7 +799,8 @@ export class CanvasRenderer {
           depth: ex.pos.x + ex.pos.y + 0.05,
           draw: () => {
             const p = gridToScreen(ex.pos, this.iso);
-            this.drawLabel(p.x, p.y - 18, ex.label, '#7d5b00', '#fff4c7');
+            const yOff = ex.label === 'Back to Town' ? 34 : 18;
+            this.drawLabel(p.x, p.y - yOff, ex.label, '#7d5b00', '#fff4c7');
           },
         });
       }
@@ -869,13 +895,78 @@ export class CanvasRenderer {
     const threatMoveSet = new Set((data.enemyThreat?.moveCells ?? []).map(posKey));
     const threatAtkSet = new Set((data.enemyThreat?.attackCells ?? []).map(posKey));
 
+    const isBog = state.dungeonId === 'bramble_bog';
     for (let y = 0; y < state.height; y++) {
       for (let x = 0; x < state.width; x++) {
         const tile = state.tiles[y][x];
-        this.drawGroundTile(x, y, tile, data.time, false, state.roomIndex);
+        this.drawGroundTile(x, y, tile, data.time, false, state.roomIndex, false, isBog);
       }
     }
     this.drawAmbientOcclusion(state.tiles, state.width, state.height);
+
+    // Ground zones: Glyphs (translucent double diamond) & Traps (dashed hazard marker)
+    for (const z of state.zones) {
+      for (const cell of z.cells) {
+        const tile = state.tiles[cell.y]?.[cell.x];
+        if (!tile || tile === 'wall' || tile === 'void') continue;
+        const sc = gridToScreen(cell, this.iso);
+        const hw = this.iso.tileW / 2;
+        const hh = this.iso.tileH / 2;
+        const ctx = this.ctx;
+        ctx.save();
+        if (z.kind === 'glyph') {
+          const pulse = 0.24 + Math.sin(data.time * 3.8 + cell.x + cell.y) * 0.08;
+          ctx.globalAlpha = 1;
+          ctx.beginPath();
+          ctx.moveTo(sc.x, sc.y - hh + 2);
+          ctx.lineTo(sc.x + hw - 2, sc.y);
+          ctx.lineTo(sc.x, sc.y + hh - 2);
+          ctx.lineTo(sc.x - hw + 2, sc.y);
+          ctx.closePath();
+          ctx.fillStyle = z.color;
+          ctx.globalAlpha = pulse;
+          ctx.fill();
+          ctx.globalAlpha = 0.85;
+          ctx.strokeStyle = z.color;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(sc.x, sc.y - hh * 0.56);
+          ctx.lineTo(sc.x + hw * 0.56, sc.y);
+          ctx.lineTo(sc.x, sc.y + hh * 0.56);
+          ctx.lineTo(sc.x - hw * 0.56, sc.y);
+          ctx.closePath();
+          ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+        } else {
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(sc.x, sc.y - hh + 3);
+          ctx.lineTo(sc.x + hw - 3, sc.y);
+          ctx.lineTo(sc.x, sc.y + hh - 3);
+          ctx.lineTo(sc.x - hw + 3, sc.y);
+          ctx.closePath();
+          ctx.fillStyle = z.color;
+          ctx.globalAlpha = 0.22;
+          ctx.fill();
+          ctx.globalAlpha = 0.9;
+          ctx.strokeStyle = z.color;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.strokeStyle = '#1e160d';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(sc.x - 5, sc.y - 3);
+          ctx.lineTo(sc.x + 5, sc.y + 3);
+          ctx.moveTo(sc.x + 5, sc.y - 3);
+          ctx.lineTo(sc.x - 5, sc.y + 3);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
 
     // Tactical overlays strictly on walkable/non-wall tiles
     for (let y = 0; y < state.height; y++) {
@@ -919,7 +1010,8 @@ export class CanvasRenderer {
       }
     }
 
-    // Hover path line + MP step-cost badge
+    // Hover path line (drawn under units; cost/tackle badge drawn above units)
+    let hoverPathBadge: { x: number; y: number; text: string; fg: string; bg: string } | null = null;
     if (data.hoverPath && data.hoverPath.length > 0 && data.activeUnitId) {
       const activeU = state.units.find((u) => u.id === data.activeUnitId && u.alive);
       if (activeU) {
@@ -940,15 +1032,51 @@ export class CanvasRenderer {
 
         const endPos = data.hoverPath[data.hoverPath.length - 1];
         const endSc = gridToScreen(endPos, this.iso);
-        this.drawLabel(endSc.x, endSc.y - 20, `${data.hoverPath.length} MP`, '#0f4c45', '#ccfbf1');
+        const pathCost = getPathMoveCost(data.hoverPath, state.tiles);
+        const hasMud = data.hoverPath.some((p) => state.tiles[p.y]?.[p.x] === 'mud');
+        const mudTag = hasMud ? ' (Mud)' : '';
+        const lock = data.hoverLock;
+        if (lock && (lock.mpTax > 0 || lock.apTax > 0)) {
+          hoverPathBadge = {
+            x: endSc.x,
+            y: endSc.y - 22,
+            text: `${pathCost + lock.mpTax} MP${mudTag} · 🔒 -${lock.apTax} AP`,
+            fg: '#2c1408',
+            bg: '#fde68a',
+          };
+        } else {
+          hoverPathBadge = {
+            x: endSc.x,
+            y: endSc.y - 20,
+            text: `${pathCost} MP${mudTag}`,
+            fg: '#0f4c45',
+            bg: '#ccfbf1',
+          };
+        }
       }
     }
 
-    // Subtle team-colored oval ground rings under every living unit
+    // Subtle team-colored oval ground rings under every living unit (+ pulsing aura for Boss Phase 2)
     for (const u of state.units) {
       if (!u.alive) continue;
       const vp = data.unitVisualPos.get(u.id) ?? u.pos;
       const sc = gridToScreen(vp, this.iso);
+      if (u.isBoss && u.bossPhase === 2) {
+        const pulse = 0.55 + Math.sin(data.time * 6) * 0.35;
+        const grow = 1 + Math.sin(data.time * 6) * 0.08;
+        this.ctx.save();
+        this.ctx.strokeStyle = `rgba(220, 38, 38, ${pulse * 0.7})`;
+        this.ctx.lineWidth = 4.5;
+        this.ctx.beginPath();
+        this.ctx.ellipse(sc.x, sc.y + 1, this.iso.tileW * 0.44 * grow, this.iso.tileH * 0.44 * grow, 0, 0, Math.PI * 2);
+        this.ctx.stroke();
+        this.ctx.strokeStyle = `rgba(245, 158, 11, ${pulse})`;
+        this.ctx.lineWidth = 2.4;
+        this.ctx.beginPath();
+        this.ctx.ellipse(sc.x, sc.y + 1, this.iso.tileW * 0.37 * grow, this.iso.tileH * 0.37 * grow, 0, 0, Math.PI * 2);
+        this.ctx.stroke();
+        this.ctx.restore();
+      }
       this.ctx.save();
       this.ctx.strokeStyle = u.team === 'player' ? 'rgba(14, 116, 144, 0.72)' : 'rgba(185, 28, 28, 0.72)';
       this.ctx.lineWidth = 2.2;
@@ -1061,6 +1189,10 @@ export class CanvasRenderer {
       this.ctx.restore();
     }
 
+    if (hoverPathBadge) {
+      this.drawLabel(hoverPathBadge.x, hoverPathBadge.y, hoverPathBadge.text, hoverPathBadge.fg, hoverPathBadge.bg);
+    }
+
     // Push/Pull landing arrows & wall-slam damage badges + spell hover preview pills
     if (data.spellPreviews && data.spellPreviews.length > 0) {
       const s = this.iso.tileW / 56;
@@ -1096,6 +1228,9 @@ export class CanvasRenderer {
           }
           if (prev.push.collided && prev.push.collisionDamage > 0) {
             this.drawLabel(toSc.x, toSc.y - 34 * s, `💥 +${prev.push.collisionDamage}`, '#2c1408', '#fcd34d');
+          }
+          if (prev.push.trapName) {
+            this.drawLabel(toSc.x, toSc.y - 18 * s, `⚠️ ${prev.push.trapName}`, '#ffffff', '#b45309');
           }
         }
         const sc = gridToScreen(prev.pos, this.iso);
@@ -1143,13 +1278,78 @@ export class CanvasRenderer {
       shield: u.shield,
       hasBuff: u.buffs.length > 0,
     };
-    if (u.team === 'player' && u.classId) {
+    if (u.isSummon) {
+      drawArticulatedSummon(ctx, x, y, s, u.summonKind ?? 'turret', u.color, u.accentColor, time, flashing, anim, vis);
+    } else if (u.team === 'player' && u.classId) {
       drawArticulatedHero(ctx, x, y, s, u.classId, u.color, u.accentColor, time, flashing, anim, vis);
     } else {
       drawArticulatedEnemy(ctx, x, y, s, u.enemyKind ?? 'wooling', u.color, u.accentColor, time, flashing, Boolean(u.isBoss), anim, vis);
     }
 
     if ((anim.deathProgress ?? 0) > 0) return;
+
+    // Subtle geometric status pips beside the ground oval
+    if (u.statuses.length > 0) {
+      const pipBaseX = x + this.iso.tileW * 0.34;
+      const pipBaseY = y - 2;
+      u.statuses.slice(0, 4).forEach((st, idx) => {
+        const px = pipBaseX + idx * 8.5;
+        ctx.save();
+        ctx.strokeStyle = '#1e160d';
+        ctx.lineWidth = 1.2;
+        if (st.kind === 'poison') {
+          ctx.fillStyle = '#22c55e';
+          ctx.beginPath();
+          ctx.arc(px, pipBaseY, 3.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else if (st.kind === 'vulnerable') {
+          ctx.fillStyle = '#a855f7';
+          ctx.beginPath();
+          ctx.moveTo(px, pipBaseY - 4.2);
+          ctx.lineTo(px + 4, pipBaseY);
+          ctx.lineTo(px, pipBaseY + 4.2);
+          ctx.lineTo(px - 4, pipBaseY);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        } else if (st.kind === 'ap_drain') {
+          ctx.fillStyle = '#f59e0b';
+          ctx.fillRect(px - 3.3, pipBaseY - 3.3, 6.6, 6.6);
+          ctx.strokeRect(px - 3.3, pipBaseY - 3.3, 6.6, 6.6);
+        } else if (st.kind === 'taunt') {
+          ctx.fillStyle = '#ef4444';
+          ctx.beginPath();
+          ctx.arc(px, pipBaseY, 3.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else if (st.kind === 'grappled') {
+          ctx.fillStyle = '#f97316';
+          ctx.fillRect(px - 3.5, pipBaseY - 3.5, 7, 7);
+          ctx.strokeRect(px - 3.5, pipBaseY - 3.5, 7, 7);
+        } else if (st.kind === 'overclock_explode') {
+          ctx.fillStyle = '#eab308';
+          ctx.beginPath();
+          ctx.moveTo(px, pipBaseY - 4.4);
+          ctx.lineTo(px + 4.2, pipBaseY);
+          ctx.lineTo(px, pipBaseY + 4.4);
+          ctx.lineTo(px - 4.2, pipBaseY);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = '#06b6d4';
+          ctx.beginPath();
+          ctx.moveTo(px, pipBaseY - 4);
+          ctx.lineTo(px + 3.8, pipBaseY + 3.4);
+          ctx.lineTo(px - 3.8, pipBaseY + 3.4);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+      });
+    }
 
     const barW = (u.isBoss ? 56 : 38) * Math.max(0.8, s);
     const barH = 5;

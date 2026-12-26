@@ -1,58 +1,49 @@
 import { BLESSINGS } from '../data/blessings.ts';
+import { DIFFICULTIES, DUNGEONS } from '../data/dungeons.ts';
 import { ENEMIES } from '../data/enemies.ts';
 import { rollLootItem } from '../data/items.ts';
-import type { Blessing, CombatState, CombatUnit, EnemyKind, GearItem, GridPos, Hero, TileType } from '../types.ts';
-import { getReachableCells } from './grid.ts';
-import { posKey } from './iso.ts';
-import { getEffectiveStats } from './progression.ts';
+import type {
+  Blessing,
+  CombatState,
+  CombatUnit,
+  DifficultyId,
+  DungeonId,
+  EnemyKind,
+  GearItem,
+  GridPos,
+  Hero,
+  MapArchetype,
+} from '../types.ts';
+import { generateTacticalArena } from './mapGen.ts';
+import { getActiveSetBonuses, getEffectiveStats, rollMaterialDrops } from './progression.ts';
 
 export const TOTAL_DUNGEON_ROOMS = 5;
 
-const ROOM_NAMES = [
-  'Mossy Clearing',
-  'Bramble Brook',
-  'Goblin Outpost',
-  'Shaman Hollow',
-  'Throne of the Gobking',
-];
-
-function createEmptyArena(w: number, h: number): TileType[][] {
-  return Array.from({ length: h }, () => Array.from({ length: w }, () => 'floor' as TileType));
-}
-
-function isArenaConnected(tiles: TileType[][], prepTiles: GridPos[], enemySpots: GridPos[]): boolean {
-  const start = prepTiles[0];
-  if (!start) return false;
-  const reach = getReachableCells(start, 200, tiles, new Set<string>());
-  const reachableKeys = new Set(reach.keys());
-  reachableKeys.add(posKey(start));
-  for (const p of prepTiles) {
-    if (!reachableKeys.has(posKey(p))) return false;
-  }
-  for (const e of enemySpots) {
-    if (!reachableKeys.has(posKey(e))) return false;
-  }
-  return true;
-}
-
-function getRoomEnemies(roomIndex: number): EnemyKind[] {
-  if (roomIndex === 0) return ['wooling', 'wooling', 'slime'];
-  if (roomIndex === 1) return ['wooling', 'slime', 'slime', 'goblin'];
-  if (roomIndex === 2) return ['goblin', 'goblin', 'slime', 'shaman'];
-  if (roomIndex === 3) return ['goblin', 'goblin', 'shaman', 'slime', 'wooling'];
-  return ['gobking', 'goblin', 'shaman'];
-}
-
-function createHeroUnit(hero: Hero, pos: GridPos, blessings: Blessing[]): CombatUnit {
+function createHeroUnit(
+  hero: Hero,
+  pos: GridPos,
+  blessings: Blessing[],
+  startingHp?: number,
+): CombatUnit {
   const stats = getEffectiveStats(hero, blessings);
-  let startShield = 0;
+  const setBonus = getActiveSetBonuses(hero);
+  let startShield = setBonus.startShield;
   let pushDamageMult = 1;
   let rangeBonus = 0;
   let lifestealPct = 0;
-  let healBonusPct = 0;
-  let damageBonusPct = 0;
+  let healBonusPct = setBonus.healBonusPct;
+  let damageBonusPct = setBonus.damageBonusPct;
   let roundStartHeal = 0;
   let apOnKill = 0;
+  let poisonMult = 0;
+  let poisonDurationBonus = 0;
+  let trapDamageMult = 0;
+  let trapPushBonus = 0;
+  let glyphDurationBonus = 0;
+  let glyphEffectMult = 0;
+  let vulnerableExtraPct = 0;
+  let lockTaxReduction = 0;
+  let collisionVulnerable = false;
 
   for (const b of blessings) {
     const m = b.modifier;
@@ -64,6 +55,15 @@ function createHeroUnit(hero: Hero, pos: GridPos, blessings: Blessing[]): Combat
     if (m.damageBonusPct) damageBonusPct += m.damageBonusPct;
     if (m.roundStartHeal) roundStartHeal += m.roundStartHeal;
     if (m.apOnKill) apOnKill += m.apOnKill;
+    if (m.poisonMult) poisonMult += m.poisonMult;
+    if (m.poisonDurationBonus) poisonDurationBonus += m.poisonDurationBonus;
+    if (m.trapDamageMult) trapDamageMult += m.trapDamageMult;
+    if (m.trapPushBonus) trapPushBonus += m.trapPushBonus;
+    if (m.glyphDurationBonus) glyphDurationBonus += m.glyphDurationBonus;
+    if (m.glyphEffectMult) glyphEffectMult += m.glyphEffectMult;
+    if (m.vulnerableExtraPct) vulnerableExtraPct += m.vulnerableExtraPct;
+    if (m.lockTaxReduction) lockTaxReduction += m.lockTaxReduction;
+    if (m.collisionVulnerable) collisionVulnerable = true;
   }
 
   return {
@@ -75,7 +75,10 @@ function createHeroUnit(hero: Hero, pos: GridPos, blessings: Blessing[]): Combat
     color: hero.color,
     accentColor: hero.accentColor,
     pos: { ...pos },
-    hp: stats.maxHp,
+    hp:
+      typeof startingHp === 'number'
+        ? Math.max(1, Math.min(stats.maxHp, Math.round(startingHp)))
+        : stats.maxHp,
     maxHp: stats.maxHp,
     shield: startShield,
     ap: stats.ap,
@@ -93,36 +96,61 @@ function createHeroUnit(hero: Hero, pos: GridPos, blessings: Blessing[]): Combat
     pushDamageMult,
     roundStartHeal,
     apOnKill,
+    poisonMult,
+    poisonDurationBonus,
+    trapDamageMult,
+    trapPushBonus,
+    glyphDurationBonus,
+    glyphEffectMult,
+    vulnerableExtraPct,
+    lockTaxReduction,
+    collisionVulnerable,
     spellIds: [...hero.spellIds],
+    spellRanks: { ...(hero.spellRanks ?? {}) },
     cooldowns: {},
     castsThisTurn: {},
     buffs: [],
+    statuses: [],
     alive: true,
   };
 }
 
-function createEnemyUnit(kind: EnemyKind, index: number, roomIndex: number, pos: GridPos): CombatUnit {
+function createEnemyUnit(
+  kind: EnemyKind,
+  index: number,
+  roomIndex: number,
+  pos: GridPos,
+  isElite = false,
+  difficulty: DifficultyId = 'normal',
+  avgPartyLevel = 1,
+): CombatUnit {
   const tpl = ENEMIES[kind];
-  const scale = 1 + roomIndex * 0.1;
-  const maxHp = Math.round(tpl.baseStats.maxHp * scale);
+  const diff = DIFFICULTIES[difficulty];
+  const levelScale = 1 + (Math.max(1, avgPartyLevel) - 1) * 0.14;
+  const depthScale = 1 + roomIndex * 0.12;
+  const hpScale = levelScale * depthScale * diff.hpMult * (isElite ? 1.25 : 1);
+  const pwrScale = levelScale * depthScale * diff.powerMult * (isElite ? 1.2 : 1);
+  const bonusAp = tpl.isBoss || isElite ? diff.eliteBossBonusAp : 0;
+  const maxHp = Math.round(tpl.baseStats.maxHp * hpScale);
   return {
     id: `enemy_${kind}_${index}`,
-    name: tpl.name,
+    name: isElite && !tpl.isBoss ? `Elite ${tpl.name}` : tpl.name,
     team: 'enemy',
     enemyKind: kind,
     isBoss: tpl.isBoss,
+    bossPhase: tpl.isBoss ? 1 : undefined,
     color: tpl.color,
     accentColor: tpl.accentColor,
     pos: { ...pos },
     hp: maxHp,
     maxHp,
-    shield: tpl.isBoss ? 25 : 0,
-    ap: tpl.baseStats.ap,
-    maxAp: tpl.baseStats.ap,
+    shield: tpl.isBoss ? 25 : isElite ? 15 : 0,
+    ap: tpl.baseStats.ap + bonusAp,
+    maxAp: tpl.baseStats.ap + bonusAp,
     mp: tpl.baseStats.mp,
     maxMp: tpl.baseStats.mp,
-    physical: Math.round(tpl.baseStats.physical * scale),
-    magical: Math.round(tpl.baseStats.magical * scale),
+    physical: Math.round(tpl.baseStats.physical * pwrScale),
+    magical: Math.round(tpl.baseStats.magical * pwrScale),
     armor: tpl.baseStats.armor,
     initiative: tpl.baseStats.initiative + (index % 3) * 2,
     rangeBonus: 0,
@@ -136,85 +164,99 @@ function createEnemyUnit(kind: EnemyKind, index: number, roomIndex: number, pos:
     cooldowns: {},
     castsThisTurn: {},
     buffs: [],
+    statuses: [],
     alive: true,
-    xpReward: Math.round(tpl.xpReward * scale),
-    goldReward: Math.round(tpl.goldReward * scale),
+    xpReward: Math.round(tpl.xpReward * depthScale * diff.rewardMult),
+    goldReward: Math.round(tpl.goldReward * depthScale * diff.rewardMult),
     preferredRange: tpl.preferredRange,
   };
+}
+
+export interface DungeonRoomOptions {
+  isElite?: boolean;
+  isBoss?: boolean;
+  heroHp?: Record<string, number>;
+  roomName?: string;
+  totalRooms?: number;
+  dungeonId?: DungeonId;
+  difficulty?: DifficultyId;
+  archetype?: MapArchetype;
 }
 
 export function generateDungeonRoom(
   roomIndex: number,
   party: Hero[],
   blessings: Blessing[],
+  opts?: DungeonRoomOptions,
 ): CombatState {
-  const w = 11;
-  const h = 11;
-  const isBossRoom = roomIndex === TOTAL_DUNGEON_ROOMS - 1;
+  const dungeonId: DungeonId = opts?.dungeonId ?? 'wooling_hollow';
+  const difficulty: DifficultyId = opts?.difficulty ?? 'normal';
+  const dungeon = DUNGEONS[dungeonId];
+  const diff = DIFFICULTIES[difficulty];
+  const isBossRoom = opts?.isBoss ?? roomIndex === TOTAL_DUNGEON_ROOMS - 1;
+  const isElite = Boolean(opts?.isElite && !isBossRoom);
+  const archetype: MapArchetype =
+    opts?.archetype ?? dungeon.archetypes[Math.floor(Math.random() * dungeon.archetypes.length)];
 
-  const prepTiles: GridPos[] = [
-    { x: 1, y: 2 }, { x: 1, y: 4 }, { x: 1, y: 6 }, { x: 1, y: 8 },
-    { x: 2, y: 3 }, { x: 2, y: 5 }, { x: 2, y: 7 }, { x: 2, y: 2 },
-  ];
+  const arena = generateTacticalArena(archetype, dungeonId, isBossRoom);
+  const avgPartyLevel =
+    party.length > 0 ? party.reduce((s, h) => s + h.level, 0) / party.length : 1;
 
-  const enemySpots: GridPos[] = isBossRoom
-    ? [{ x: 8, y: 5 }, { x: 7, y: 2 }, { x: 7, y: 8 }]
-    : [
-        { x: 8, y: 2 }, { x: 8, y: 5 }, { x: 8, y: 8 },
-        { x: 7, y: 3 }, { x: 7, y: 7 }, { x: 9, y: 4 },
-      ];
-
-  let tiles = createEmptyArena(w, h);
-  for (let attempt = 0; attempt < 25; attempt++) {
-    tiles = createEmptyArena(w, h);
-    // Symmetric tactical pillars + water hazards
-    const wallCount = isBossRoom ? 4 : 6 + (attempt % 2 === 0 ? 0 : 1);
-    let placed = 0;
-    while (placed < wallCount) {
-      const rx = 3 + Math.floor(Math.random() * 4);
-      const ry = 1 + Math.floor(Math.random() * (h - 2));
-      if (tiles[ry][rx] !== 'floor') continue;
-      tiles[ry][rx] = 'wall';
-      placed++;
+  const poolIdx = isBossRoom ? 4 : Math.min(roomIndex, 3);
+  const enemyKinds: EnemyKind[] = [...dungeon.roomPools[poolIdx]];
+  if (!isBossRoom && roomIndex >= 1 && diff.extraEnemies > 0) {
+    const candidates = dungeon.roomPools[Math.min(roomIndex, 3)].filter((k) => k !== dungeon.bossKind);
+    for (let i = 0; i < diff.extraEnemies; i++) {
+      if (enemyKinds.length < arena.enemySpots.length) {
+        enemyKinds.push(candidates[i % candidates.length]);
+      }
     }
-    const waterCount = isBossRoom ? 2 : 3;
-    let wPlaced = 0;
-    while (wPlaced < waterCount) {
-      const rx = 3 + Math.floor(Math.random() * 5);
-      const ry = 1 + Math.floor(Math.random() * (h - 2));
-      if (tiles[ry][rx] !== 'floor') continue;
-      tiles[ry][rx] = 'water';
-      wPlaced++;
-    }
-    if (isArenaConnected(tiles, prepTiles, enemySpots)) break;
   }
 
-  const heroSpawns = [prepTiles[0], prepTiles[1], prepTiles[2], prepTiles[3]];
-  const heroUnits = party.map((h, idx) => createHeroUnit(h, heroSpawns[idx % heroSpawns.length], blessings));
-  const enemyKinds = getRoomEnemies(roomIndex);
-  const enemyUnits = enemyKinds.map((kind, idx) => createEnemyUnit(kind, idx, roomIndex, enemySpots[idx]));
+  const heroSpawns = [arena.prepTiles[0], arena.prepTiles[1], arena.prepTiles[2], arena.prepTiles[3]];
+  const heroUnits = party.map((h, idx) =>
+    createHeroUnit(h, heroSpawns[idx % heroSpawns.length], blessings, opts?.heroHp?.[h.id]),
+  );
+  const enemyUnits = enemyKinds.map((kind, idx) =>
+    createEnemyUnit(kind, idx, roomIndex, arena.enemySpots[idx], isElite, difficulty, avgPartyLevel),
+  );
 
   return {
     roomIndex,
-    totalRooms: TOTAL_DUNGEON_ROOMS,
-    roomName: ROOM_NAMES[roomIndex] ?? `Chamber ${roomIndex + 1}`,
+    totalRooms: opts?.totalRooms ?? TOTAL_DUNGEON_ROOMS,
+    roomName: opts?.roomName ?? (isBossRoom ? dungeon.bossTitle : dungeon.skirmishNames[roomIndex % dungeon.skirmishNames.length]),
     isBossRoom,
-    width: w,
-    height: h,
-    tiles,
-    prepTiles,
+    isElite,
+    dungeonId,
+    difficulty,
+    archetype: arena.archetype,
+    width: arena.width,
+    height: arena.height,
+    tiles: arena.tiles,
+    prepTiles: arena.prepTiles,
     units: [...heroUnits, ...enemyUnits],
     turnOrder: [],
     activeIndex: 0,
     round: 0,
     phase: 'prep',
     defeatedEnemies: [],
+    zones: [],
   };
 }
 
 export function rollBlessingChoices(ownedBlessingIds: string[]): Blessing[] {
   const pool = BLESSINGS.filter((b) => !ownedBlessingIds.includes(b.id));
-  const shuffled = [...(pool.length >= 3 ? pool : BLESSINGS)].sort(() => Math.random() - 0.5);
+  const source = pool.length >= 3 ? pool : BLESSINGS;
+  const unownedSynergies = source.filter((b) => b.synergy && !ownedBlessingIds.includes(b.id));
+  if (unownedSynergies.length > 0) {
+    const guaranteed = unownedSynergies[Math.floor(Math.random() * unownedSynergies.length)];
+    const rest = source
+      .filter((b) => b.id !== guaranteed.id)
+      .sort(() => Math.random() - 0.5)
+      .slice(0, 2);
+    return [guaranteed, ...rest].sort(() => Math.random() - 0.5);
+  }
+  const shuffled = [...source].sort(() => Math.random() - 0.5);
   return shuffled.slice(0, 3);
 }
 
@@ -222,13 +264,21 @@ export interface RoomRewards {
   gold: number;
   xp: number;
   loot: GearItem | null;
+  materials: Partial<Record<import('../types.ts').MaterialId, number>>;
 }
 
 export function calcRoomRewards(state: CombatState): RoomRewards {
   const enemies = state.units.filter((u) => u.team === 'enemy');
-  const gold = enemies.reduce((s, e) => s + (e.goldReward ?? 10), 0);
+  const goldMult = state.isElite ? 1.4 : 1;
+  const gold = Math.round(enemies.reduce((s, e) => s + (e.goldReward ?? 10), 0) * goldMult);
   const xp = enemies.reduce((s, e) => s + (e.xpReward ?? 20), 0);
-  const dropChance = state.isBossRoom ? 1.0 : 0.65;
-  const loot = Math.random() < dropChance ? rollLootItem(state.roomIndex, state.isBossRoom) : null;
-  return { gold, xp, loot };
+  const guaranteedRare = state.isBossRoom || Boolean(state.isElite);
+  const dropChance = guaranteedRare ? 1.0 : 0.65;
+  const loot = Math.random() < dropChance ? rollLootItem(state.roomIndex, guaranteedRare) : null;
+  const defeated =
+    state.defeatedEnemies.length > 0
+      ? state.defeatedEnemies
+      : enemies.map((e) => e.enemyKind).filter((k): k is EnemyKind => Boolean(k));
+  const materials = rollMaterialDrops(defeated, Boolean(state.isElite), state.isBossRoom);
+  return { gold, xp, loot, materials };
 }

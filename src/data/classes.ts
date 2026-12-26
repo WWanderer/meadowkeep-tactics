@@ -1,7 +1,7 @@
 import type { Hero } from '../types.ts';
 import { getItemById } from './items.ts';
 
-export function createStarterParty(): Hero[] {
+export function createAllHeroes(): Hero[] {
   return [
     {
       id: 'hero_brawler',
@@ -20,7 +20,14 @@ export function createStarterParty(): Hero[] {
         armor: 14,
         initiative: 95,
       },
-      spellIds: ['brawler_haymaker', 'brawler_shove', 'brawler_leap', 'brawler_whirlwind'],
+      spellIds: [
+        'brawler_haymaker',
+        'brawler_shove',
+        'brawler_leap',
+        'brawler_whirlwind',
+        'brawler_sunder',
+        'brawler_rock_throw',
+      ],
       equipment: {
         weapon: getItemById('w_wood_gauntlet'),
       },
@@ -42,7 +49,14 @@ export function createStarterParty(): Hero[] {
         armor: 8,
         initiative: 120,
       },
-      spellIds: ['archer_shot', 'archer_recoil', 'archer_volley', 'archer_focus'],
+      spellIds: [
+        'archer_shot',
+        'archer_recoil',
+        'archer_volley',
+        'archer_retreat',
+        'archer_pindown',
+        'archer_magic_arrow',
+      ],
       equipment: {
         weapon: getItemById('w_ash_bow'),
       },
@@ -64,7 +78,14 @@ export function createStarterParty(): Hero[] {
         armor: 10,
         initiative: 105,
       },
-      spellIds: ['healer_mend', 'healer_bolt', 'healer_haste', 'healer_pulse'],
+      spellIds: [
+        'healer_gust',
+        'healer_bolt',
+        'healer_haste',
+        'healer_pulse',
+        'healer_timesap',
+        'healer_sanctuary_glyph',
+      ],
       equipment: {
         weapon: getItemById('w_clover_wand'),
       },
@@ -80,16 +101,143 @@ export function createStarterParty(): Hero[] {
       baseStats: {
         maxHp: 140,
         ap: 6,
-        mp: 3,
+        mp: 4,
         physical: 10,
         magical: 6,
         armor: 26,
         initiative: 85,
       },
-      spellIds: ['tank_bash', 'tank_aegis', 'tank_hook', 'tank_slam'],
+      spellIds: [
+        'tank_bash',
+        'tank_charge',
+        'tank_hook',
+        'tank_roar',
+        'tank_gravity_glyph',
+        'tank_rattle',
+      ],
       equipment: {
         weapon: getItemById('w_oak_buckler'),
       },
     },
+    {
+      id: 'hero_artificer',
+      name: 'Tink',
+      classId: 'artificer',
+      color: '#0d9488',
+      accentColor: '#fef08a',
+      level: 1,
+      xp: 0,
+      baseStats: {
+        maxHp: 100,
+        ap: 6,
+        mp: 3,
+        physical: 10,
+        magical: 14,
+        armor: 12,
+        initiative: 102,
+      },
+      spellIds: [
+        'artificer_wrench',
+        'artificer_turret',
+        'artificer_barricade',
+        'artificer_overclock',
+        'artificer_magnet',
+        'artificer_mortar',
+      ],
+      equipment: {
+        weapon: getItemById('w_clover_wand'),
+      },
+    },
+    {
+      id: 'hero_summoner',
+      name: 'Vesper',
+      classId: 'summoner',
+      color: '#7c3aed',
+      accentColor: '#a7f3d0',
+      level: 1,
+      xp: 0,
+      baseStats: {
+        maxHp: 95,
+        ap: 6,
+        mp: 3,
+        physical: 6,
+        magical: 16,
+        armor: 8,
+        initiative: 108,
+      },
+      spellIds: [
+        'summoner_bolt',
+        'summoner_sprite',
+        'summoner_golem',
+        'summoner_whip',
+        'summoner_link',
+        'summoner_shift',
+      ],
+      equipment: {
+        weapon: getItemById('w_clover_wand'),
+      },
+    },
+    {
+      id: 'hero_mage',
+      name: 'Lyra',
+      classId: 'mage',
+      color: '#2563eb',
+      accentColor: '#f97316',
+      level: 1,
+      xp: 0,
+      baseStats: {
+        maxHp: 88,
+        ap: 6,
+        mp: 3,
+        physical: 4,
+        magical: 19,
+        armor: 6,
+        initiative: 114,
+      },
+      spellIds: [
+        'mage_lance',
+        'mage_nova',
+        'mage_swap',
+        'mage_spark',
+        'mage_meteor',
+        'mage_barrier',
+      ],
+      equipment: {
+        weapon: getItemById('w_clover_wand'),
+      },
+    },
+    {
+      id: 'hero_martial',
+      name: 'Kael',
+      classId: 'martial',
+      color: '#e11d48',
+      accentColor: '#fde68a',
+      level: 1,
+      xp: 0,
+      baseStats: {
+        maxHp: 110,
+        ap: 6,
+        mp: 4,
+        physical: 16,
+        magical: 6,
+        armor: 12,
+        initiative: 118,
+      },
+      spellIds: [
+        'martial_palm',
+        'martial_kick',
+        'martial_push',
+        'martial_pressure',
+        'martial_submission',
+        'martial_stance',
+      ],
+      equipment: {
+        weapon: getItemById('w_wood_gauntlet'),
+      },
+    },
   ];
+}
+
+export function createStarterParty(): Hero[] {
+  return createAllHeroes().slice(0, 4);
 }

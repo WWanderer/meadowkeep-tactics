@@ -19,7 +19,7 @@ function createTownSquare(): HubMap {
   tiles[9][2] = 'water';
   tiles[2][8] = 'wall';
   tiles[2][9] = 'wall';
-  tiles[9][8] = 'wall';
+  tiles[10][9] = 'wall';
 
   // East exit to Dungeon Gate
   tiles[5][11] = 'exit';
@@ -74,7 +74,7 @@ function createDungeonGate(): HubMap {
   const tiles = makeBaseGrid(w, h);
 
   // Ancient mossy pillars around the gate
-  tiles[2][6] = 'wall';
+  tiles[1][7] = 'wall';
   tiles[2][8] = 'wall';
   tiles[8][6] = 'wall';
   tiles[8][8] = 'wall';
