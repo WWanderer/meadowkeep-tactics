@@ -308,10 +308,17 @@ export function getShopTemplates(): GearItemTemplate[] {
   return ITEM_TEMPLATES.filter((i) => !i.setId);
 }
 
-export function rollLootItem(roomIndex: number, isBoss: boolean): GearItem {
+export function rollLootItem(
+  roomIndex: number,
+  isBoss: boolean,
+  difficulty: 'normal' | 'heroic' | 'nightmare' = 'normal',
+): GearItem {
+  const guaranteedEpic = isBoss && difficulty === 'nightmare';
   const pool = ITEM_TEMPLATES.filter((i) => {
+    if (guaranteedEpic) return i.rarity === 'epic';
     if (isBoss) return i.rarity === 'rare' || i.rarity === 'epic';
-    if (roomIndex >= 2) return i.rarity === 'common' || i.rarity === 'rare';
+    if (difficulty === 'nightmare' && roomIndex >= 2) return i.rarity === 'rare' || i.rarity === 'epic';
+    if (roomIndex >= 2 || difficulty === 'heroic') return i.rarity === 'common' || i.rarity === 'rare';
     return i.rarity === 'common' || (i.rarity === 'rare' && Math.random() < 0.35);
   });
   const pick = pool[Math.floor(Math.random() * pool.length)] ?? ITEM_TEMPLATES[0];

@@ -1,4 +1,4 @@
-import { getScaledSpell, SPELLS } from '../data/spells.ts';
+import { getUnitSpell } from '../data/spells.ts';
 import type { CombatState, CombatUnit, GridPos } from '../types.ts';
 import {
   calcElementalDamage,
@@ -47,7 +47,7 @@ function chooseNextAiAction(
 
   let bestCast: { spellId: string; target: GridPos; score: number } | null = null;
   for (const spellId of unit.spellIds) {
-    const spell = getScaledSpell(spellId, unit.spellRanks?.[spellId] ?? 1) ?? SPELLS[spellId];
+    const spell = getUnitSpell(unit, spellId);
     if (!spell) continue;
     if (unit.ap < spell.apCost) continue;
     if ((unit.cooldowns[spellId] ?? 0) > 0) continue;
@@ -86,6 +86,7 @@ function chooseNextAiAction(
       );
       if (stepsOnTrap) hazardPenalty += 45;
       if (state.tiles[dest.y]?.[dest.x] === 'mud') hazardPenalty += 10;
+      if (state.tiles[dest.y]?.[dest.x] === 'hazard') hazardPenalty += 18;
       for (const z of state.zones) {
         if (z.kind !== 'glyph' || !z.cells.some((c) => samePos(c, dest))) continue;
         if (z.effects.some((e) => e.kind === 'damage')) hazardPenalty += 30;
@@ -94,7 +95,7 @@ function chooseNextAiAction(
 
       let castScore = 0;
       for (const spellId of unit.spellIds) {
-        const spell = getScaledSpell(spellId, unit.spellRanks?.[spellId] ?? 1) ?? SPELLS[spellId];
+        const spell = getUnitSpell(unit, spellId);
         if (!spell || unit.ap - lock.apTax < spell.apCost) continue;
         if ((unit.cooldowns[spellId] ?? 0) > 0) continue;
         if ((unit.castsThisTurn[spellId] ?? 0) >= spell.maxCastsPerTurn) continue;
@@ -138,7 +139,7 @@ function scoreSpellCast(
   targetPos: GridPos,
   taunterId?: string,
 ): number {
-  const spell = getScaledSpell(spellId, caster.spellRanks?.[spellId] ?? 1) ?? SPELLS[spellId];
+  const spell = getUnitSpell(caster, spellId);
   if (!spell) return 0;
   const area = getAoECells(caster.pos, targetPos, spell.aoe, state.width, state.height);
   let score = 0;

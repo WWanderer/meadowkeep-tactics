@@ -65,6 +65,7 @@ import type {
 } from './render/renderTypes.ts';
 import { createDefaultAnim, type UnitAnimState } from './render/sprites.ts';
 import {
+  type ArenaSilhouette,
   type Blessing,
   type CombatEvent,
   type CombatState,
@@ -105,6 +106,7 @@ class GameApp {
   private runDifficulty: DifficultyId = 'normal';
   private runHeroHp: Record<string, number> = {};
   private usedEventIds: string[] = [];
+  private runUsedArenas: ArenaSilhouette[] = [];
   private activeEvent: MysteryEvent | null = null;
   private modalLocked = false;
   private pendingMapOpen = false;
@@ -201,6 +203,11 @@ class GameApp {
       },
       onZoomReset: () => {
         this.renderer.resetCamera();
+        this.refreshHud();
+      },
+      onToggleCreatureMode: () => {
+        const on = this.renderer.toggleCreatureMode();
+        this.hud.showToast(on ? 'Creature Mode: On' : 'Creature Mode: Off');
         this.refreshHud();
       },
       onEnterDungeon: (dungeonId, difficulty) => {
@@ -477,6 +484,12 @@ class GameApp {
         this.hud.showToast(on ? 'Tactical Mode: On' : 'Tactical Mode: Off');
         return;
       }
+      if (e.code === 'KeyC') {
+        const on = this.renderer.toggleCreatureMode();
+        this.hud.showToast(on ? 'Creature Mode: On' : 'Creature Mode: Off');
+        this.refreshHud();
+        return;
+      }
       if (this.mode !== 'combat' || !this.combat || this.enemyActing) return;
 
       if (e.code === 'Space') {
@@ -549,7 +562,15 @@ class GameApp {
 
   private refreshHud(): void {
     const hubMap = HUB_MAPS[this.save.currentHubMap];
-    this.hud.renderTop(this.mode, this.save, hubMap, this.combat, this.runBlessings, this.renderer.zoom);
+    this.hud.renderTop(
+      this.mode,
+      this.save,
+      hubMap,
+      this.combat,
+      this.runBlessings,
+      this.renderer.zoom,
+      this.renderer.creatureMode,
+    );
     if (this.mode === 'hub') {
       this.hud.renderHubBottom(hubMap);
       this.hud.renderCombatLog(null);
@@ -627,12 +648,14 @@ class GameApp {
     this.combat = null;
     this.mode = 'hub';
     this.runBlessings = [];
+    this.runUsedArenas = [];
     this.runGold = 0;
     this.runXp = 0;
     this.runLoot = [];
     this.runMaterials = {};
     this.runKills = 0;
     this.usedEventIds = [];
+    this.runUsedArenas = [];
     this.activeEvent = null;
     this.pendingMapOpen = false;
     this.expeditionMap = generateExpeditionMap(dungeonId, difficulty);
@@ -666,6 +689,7 @@ class GameApp {
         totalRooms: TOTAL_EXPEDITION_LAYERS,
         dungeonId: this.runDungeonId,
         difficulty: this.runDifficulty,
+        excludeSilhouettes: this.runUsedArenas,
       });
     } else if (node.kind === 'campfire') {
       this.openModal(
@@ -781,6 +805,9 @@ class GameApp {
     this.renderer.panY = 0;
 
     this.combat = generateDungeonRoom(roomIndex, this.save.party, this.runBlessings, opts);
+    if (this.combat.archetype) {
+      this.runUsedArenas.push(this.combat.archetype as ArenaSilhouette);
+    }
     this.sound.setTrack(this.combat.isBossRoom ? 'boss' : 'dungeon');
     this.unitVisualPos.clear();
     this.unitAnims.clear();
@@ -792,7 +819,8 @@ class GameApp {
     this.sound.play('turn');
     this.refreshHud();
     if (this.combat.isBossRoom) {
-      this.hud.showTurnBanner('Boss Fight: Royal Gobking!', true);
+      const bossUnit = this.combat.units.find((u) => u.isBoss);
+      this.hud.showTurnBanner(`Boss Fight: ${bossUnit?.name ?? 'Boss'}!`, true);
     }
   }
 
@@ -806,6 +834,7 @@ class GameApp {
     this.enemyActing = false;
     this.mode = 'hub';
     this.runBlessings = [];
+    this.runUsedArenas = [];
     this.selectedSpellId = null;
     this.selectedPrepHeroId = null;
     this.hoveredTimelineUnitId = null;

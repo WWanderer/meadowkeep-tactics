@@ -1,5 +1,8 @@
+import { BIOMES, BIOME_TRAITS } from '../data/biomes.ts';
+import { getBossMechanicObjective } from '../data/bossMechanics.ts';
 import { CLASS_ELEMENTS } from '../data/classes.ts';
 import { DIFFICULTIES, DIFFICULTY_ORDER, DUNGEON_ORDER, DUNGEONS } from '../data/dungeons.ts';
+import { ELITE_MODIFIERS } from '../data/eliteModifiers.ts';
 import {
   CRAFTING_RECIPES,
   formatItemStatRanges,
@@ -12,7 +15,7 @@ import {
   MATERIALS,
   rarityColor,
 } from '../data/items.ts';
-import { getRank3PerkLabel, getScaledSpell, MAX_SPELL_RANK, SPELLS } from '../data/spells.ts';
+import { getRank3PerkLabel, getScaledSpell, getUnitSpell, MAX_SPELL_RANK, SPELLS } from '../data/spells.ts';
 import {
   buffLabel,
   getActiveUnit,
@@ -22,6 +25,7 @@ import {
   PLAYER_RES_CAP,
   statusLabel,
 } from '../engine/combat.ts';
+import { ARENA_LABELS } from '../engine/mapGen.ts';
 import { getAvailableNodeIds } from '../engine/expedition.ts';
 import {
   elemNextPointCost,
@@ -74,6 +78,7 @@ export interface HudCallbacks {
   onResetSave: () => void;
   onZoomChange: (delta: number) => void;
   onZoomReset: () => void;
+  onToggleCreatureMode: () => void;
   onEnterDungeon: (dungeonId?: DungeonId, difficulty?: DifficultyId) => void;
   onSelectSpell: (spellId: string | null) => void;
   onHoverTimelineUnit: (unitId: string | null) => void;
@@ -156,11 +161,16 @@ export class HudView {
     combat: CombatState | null,
     blessings: Blessing[],
     zoom = 0.9,
+    creatureMode = false,
   ): void {
+    const arenaLabel =
+      combat?.archetype && combat.archetype in ARENA_LABELS
+        ? ` · ${ARENA_LABELS[combat.archetype as keyof typeof ARENA_LABELS]}`
+        : '';
     const locationText =
       mode === 'hub'
         ? `📍 ${hubMap.name}`
-        : `🏰 Layer ${combat!.roomIndex + 1}/${combat!.totalRooms}: ${combat!.roomName}`;
+        : `🏰 Layer ${combat!.roomIndex + 1}/${combat!.totalRooms}: ${combat!.roomName}${arenaLabel}`;
 
     const blessingHtml = blessings
       .map((b) => `<span class="pill blessing" title="${escapeAttr(b.description)}">${b.icon} ${escapeHtml(b.name)}</span>`)
@@ -191,10 +201,20 @@ export class HudView {
       `
       : '';
 
+    const bossObj =
+      mode === 'combat' && combat
+        ? combat.units.find((u) => u.alive && u.isBoss && u.bossMechanic)
+        : undefined;
+    const bossObjText = bossObj ? getBossMechanicObjective(bossObj) : null;
+    const bossObjHtml = bossObjText
+      ? `<span class="pill boss-obj-chip ${bossObj?.bossMechanic?.invulnerable ? 'invuln' : ''}">🛡️ ${escapeHtml(bossObjText)}</span>`
+      : '';
+
     this.topEl.innerHTML = `
       <div class="top-group">
         <span class="pill">${escapeHtml(locationText)}</span>
         <span class="pill gold">🪙 ${save.gold}</span>
+        ${bossObjHtml}
         ${blessingHtml}
       </div>
       <div class="top-group">
@@ -203,6 +223,7 @@ export class HudView {
           <button id="btn-zoom-reset">${Math.round(zoom * 100)}%</button>
           <button id="btn-zoom-in">+</button>
         </div>
+        ${mode === 'combat' ? `<button id="btn-creatures" class="${creatureMode ? 'primary' : ''}" title="Toggle Creature Mode (C)">🐾 Creatures</button>` : ''}
         ${mode === 'combat' ? '<button id="btn-map">🗺️ Map</button>' : ''}
         <button id="btn-party">🛡️ Party & Gear</button>
         <button id="btn-quests">📜 Quests${questBadge}</button>
@@ -217,12 +238,13 @@ export class HudView {
     this.topEl.querySelector('#btn-zoom-out')?.addEventListener('click', () => this.cb.onZoomChange(-0.1));
     this.topEl.querySelector('#btn-zoom-reset')?.addEventListener('click', () => this.cb.onZoomReset());
     this.topEl.querySelector('#btn-zoom-in')?.addEventListener('click', () => this.cb.onZoomChange(0.1));
+    this.topEl.querySelector('#btn-creatures')?.addEventListener('click', () => this.cb.onToggleCreatureMode());
     this.topEl.querySelector('#btn-map')?.addEventListener('click', () => this.cb.onOpenExpeditionMap());
     this.topEl.querySelector('#btn-party')?.addEventListener('click', () => this.cb.onOpenParty());
     this.topEl.querySelector('#btn-quests')?.addEventListener('click', () => this.cb.onOpenQuests());
     this.topEl.querySelector('#btn-audio')?.addEventListener('click', () => {
       this.audioOpen = !this.audioOpen;
-      this.renderTop(mode, save, hubMap, combat, blessings, zoom);
+      this.renderTop(mode, save, hubMap, combat, blessings, zoom, creatureMode);
     });
     this.topEl.querySelector('#btn-music-mute')?.addEventListener('click', () => this.cb.onToggleMusicMute());
     this.topEl.querySelector('#btn-sfx-mute')?.addEventListener('click', () => this.cb.onToggleMute());
@@ -376,7 +398,7 @@ export class HudView {
     const enemySpellsHtml = !isPlayer
       ? `<div class="hc-section">Spells</div><div class="hc-spells">${unit.spellIds
           .map((sid) => {
-            const sp = SPELLS[sid];
+            const sp = getUnitSpell(unit, sid);
             if (!sp) return '';
             const icon = sp.element === 'neutral' ? NEUTRAL_META.icon : ELEMENTS[sp.element].icon;
             const rng = sp.minRange === sp.maxRange ? `${sp.maxRange}` : `${sp.minRange}–${sp.maxRange}`;
@@ -385,12 +407,31 @@ export class HudView {
           .join('')}</div>`
       : '';
 
+    const eliteModHtml = unit.eliteModifiers?.length
+      ? `<div class="hc-mods">${unit.eliteModifiers
+          .map((mId) => {
+            const md = ELITE_MODIFIERS[mId];
+            return `<span class="hc-mod-pill" style="border-color:${md.color};color:${md.color}" title="${escapeHtml(md.description)}">${escapeHtml(md.name)}</span>`;
+          })
+          .join('')}</div>`
+      : '';
+
+    const traitHtml = unit.biomeTraitId
+      ? `<div class="hc-trait">Trait: <strong>${escapeHtml(BIOME_TRAITS[unit.biomeTraitId].name)}</strong> — ${escapeHtml(BIOME_TRAITS[unit.biomeTraitId].description)}</div>`
+      : '';
+
+    const bossMechText = unit.bossMechanic ? getBossMechanicObjective(unit) : null;
+    const bossMechHtml = bossMechText
+      ? `<div class="hc-boss-mech">${escapeHtml(bossMechText)}</div>`
+      : '';
+
     el.innerHTML = `
       <div class="hc-head">
         <span class="hc-dot" style="background:${dotColor}"></span>
         <strong class="hc-name">${escapeHtml(unit.name)}</strong>${roleBadge}
         <span class="hc-lv">Lv.${unit.level}</span>
       </div>
+      ${eliteModHtml}${bossMechHtml}${traitHtml}
       <div class="hc-top-row">
         <div class="hc-stats">
           <div class="hc-hp">❤ ${unit.hp}/${unit.maxHp} ${shieldHtml}</div>
@@ -626,12 +667,16 @@ export class HudView {
   public openExpeditionLauncher(intro?: string): void {
     const dCards = DUNGEON_ORDER.map((id) => {
       const d = DUNGEONS[id];
+      const b = BIOMES[id];
+      const trait = BIOME_TRAITS[b.biomeTraitId];
+      const els = b.dominantElements.map((e) => ELEMENTS[e].icon).join('');
       const active = id === this.selectedDungeonId;
       return `
         <button type="button" class="subcard clickable launch-dungeon-card ${active ? 'selected' : ''}" data-dungeon="${id}">
-          <div style="font-size:26px;">${d.icon}</div>
+          <div style="font-size:22px;">${d.icon} ${els}</div>
           <strong>${escapeHtml(d.name)}</strong>
-          <span class="muted" style="font-size:11.5px;">${escapeHtml(d.subtitle)}</span>
+          <span class="muted" style="font-size:11px;">${escapeHtml(d.subtitle)}</span>
+          <span style="font-size:10.5px;opacity:0.85;">${escapeHtml(trait.name)} • Hazard: ${escapeHtml(b.hazardKind)}</span>
         </button>
       `;
     }).join('');
@@ -654,8 +699,8 @@ export class HudView {
         </div>
         <div class="modal-body">
           ${intro ? `<p class="muted">${escapeHtml(intro)}</p>` : ''}
-          <div class="craft-section-label">Dungeon</div>
-          <div class="grid-2">${dCards}</div>
+          <div class="craft-section-label">Biome / Dungeon</div>
+          <div class="grid-2 biome-grid-scroll">${dCards}</div>
           <div class="craft-section-label" style="margin-top:4px;">Difficulty</div>
           <div class="tabs">${diffPills}</div>
           <div class="subcard" style="background:#faf3e1;font-size:12px;">

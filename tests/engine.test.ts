@@ -151,7 +151,7 @@ describe('Task 1: elemental engine, Guile & characteristics', () => {
 
   it('keeps -Res% and Vulnerable distinct & multiplicative, and amplifies collision damage', () => {
     const state = generateDungeonRoom(0, createStarterParty(), []);
-    state.tiles = emptyTiles(11, 11);
+    state.tiles = emptyTiles(state.width, state.height);
     state.tiles[2][4] = 'wall';
     const hero = state.units.find((u) => u.classId === 'brawler')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
@@ -381,7 +381,7 @@ describe('Task 3: monsters, grade variance, AI & 52 items', () => {
     for (const e of arena.enemySpots) expect(reach.has(posKey(e))).toBe(true);
 
     const state = generateDungeonRoom(0, createStarterParty(), []);
-    state.tiles = emptyTiles(11, 11);
+    state.tiles = emptyTiles(state.width, state.height);
     const brawler = state.units.find((u) => u.classId === 'brawler')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
     brawler.pos = { x: 4, y: 4 };
@@ -432,7 +432,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
 
   it('previews push landing, wall-slam collision damage, and lethal indicator', () => {
     const state = generateDungeonRoom(0, createStarterParty(), []);
-    state.tiles = emptyTiles(11, 11);
+    state.tiles = emptyTiles(state.width, state.height);
     state.tiles[2][4] = 'wall';
     const hero = state.units.find((u) => u.classId === 'brawler')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
@@ -458,7 +458,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
 
   it('computes enemy move and attack threat cells without mutating state', () => {
     const state = generateDungeonRoom(0, createStarterParty(), []);
-    state.tiles = emptyTiles(11, 11);
+    state.tiles = emptyTiles(state.width, state.height);
     const enemy = state.units.find((u) => u.team === 'enemy')!;
     const origPos = { ...enemy.pos };
     const threat = getEnemyThreatCells(state, enemy);
@@ -469,7 +469,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
 
   it('applies Poison at turn start (mitigated by matching Res%) and AP/MP drain expiry', () => {
     const state = generateDungeonRoom(0, createStarterParty(), []);
-    state.tiles = emptyTiles(11, 11);
+    state.tiles = emptyTiles(state.width, state.height);
     const enemy = state.units.find((u) => u.team === 'enemy')!;
     enemy.hp = 100;
     enemy.maxHp = 100;
@@ -483,20 +483,21 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     addStatus(enemy, 'mp_drain', 2, 1);
 
     state.activeIndex = state.turnOrder.indexOf(enemy.id);
+    const stampedeBonus = enemy.biomeTraitId === 'stampede' && state.round === 1 ? 1 : 0;
     beginActiveUnitTurn(state);
     expect(enemy.hp).toBe(92); // 10 * (1 - 0.20) = 8 fire poison dmg
     expect(enemy.ap).toBe(Math.max(1, baseAp - 2));
-    expect(enemy.mp).toBe(Math.max(0, baseMp - 2));
+    expect(enemy.mp).toBe(Math.max(0, baseMp - 2) + stampedeBonus);
 
     // Following turn restores full AP/MP after 1-turn drains expire
     beginActiveUnitTurn(state);
     expect(enemy.ap).toBe(baseAp);
-    expect(enemy.mp).toBe(baseMp);
+    expect(enemy.mp).toBe(baseMp + stampedeBonus);
   });
 
   it('enforces Heavy Lock (+2/+2) on Tank and teleport bypassing Lock', () => {
     const state = generateDungeonRoom(0, createStarterParty(), []);
-    state.tiles = emptyTiles(11, 11);
+    state.tiles = emptyTiles(state.width, state.height);
     const brawler = state.units.find((u) => u.classId === 'brawler')!;
     const tank = state.units.find((u) => u.classId === 'tank')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
@@ -523,7 +524,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
 
   it('triggers Traps on push and Glyphs at turn start with friendly fire ON', () => {
     const state = generateDungeonRoom(0, createStarterParty(), []);
-    state.tiles = emptyTiles(11, 11);
+    state.tiles = emptyTiles(state.width, state.height);
     const archer = state.units.find((u) => u.classId === 'archer')!;
     const brawler = state.units.find((u) => u.classId === 'brawler')!;
     const tank = state.units.find((u) => u.classId === 'tank')!;
@@ -733,13 +734,20 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     const party = createStarterParty();
     for (const h of party) h.level = 4;
     const state = generateDungeonRoom(0, party, []);
-    state.tiles = emptyTiles(11, 11);
+    state.tiles = emptyTiles(state.width, state.height);
     startCombat(state);
     const brawler = state.units.find((u) => u.classId === 'brawler')!;
     const archer = state.units.find((u) => u.classId === 'archer')!;
     const healer = state.units.find((u) => u.classId === 'healer')!;
     const enemies = state.units.filter((u) => u.team === 'enemy');
     const enemy = enemies[0];
+    // Park extra units out of LoS and the diagonal push corridor
+    let parkX = 0;
+    for (const u of state.units) {
+      if (u.id !== brawler.id && u.id !== enemy.id) {
+        u.pos = { x: parkX++, y: state.height - 1 };
+      }
+    }
 
     brawler.pos = { x: 2, y: 5 };
     brawler.rangeBonus = 3;

@@ -41,6 +41,53 @@ export function drawGroundZones(g: Graphics, state: CombatState, iso: IsoConfig,
       }
     }
   }
+
+  // Pending Volatile explosions
+  for (const exp of state.pendingExplosions ?? []) {
+    const pulse = 0.28 + Math.sin(time * 9) * 0.16;
+    for (const cell of exp.cells) {
+      const sc = gridToScreen(cell, iso);
+      g.poly(diamond(sc.x, sc.y, hw - 2, hh - 1))
+        .fill({ color: 0xf97316, alpha: pulse })
+        .stroke({ color: 0xfef08a, alpha: 0.9, width: 2 });
+    }
+  }
+
+  // Boss mechanic tiles & animated link lines
+  const boss = state.units.find((u) => u.alive && u.isBoss && u.bossMechanic);
+  if (boss?.bossMechanic) {
+    const m = boss.bossMechanic;
+    const bSc = gridToScreen(boss.pos, iso);
+    if (m.conduitPos) {
+      const cSc = gridToScreen(m.conduitPos, iso);
+      const pulse = 0.32 + Math.sin(time * 5) * 0.14;
+      g.poly(diamond(cSc.x, cSc.y, hw - 2, hh - 1))
+        .fill({ color: 0x38bdf8, alpha: pulse })
+        .stroke({ color: 0xfacc15, alpha: 0.95, width: 2.2 });
+      g.moveTo(bSc.x, bSc.y - 16).lineTo(cSc.x, cSc.y).stroke({ color: 0x38bdf8, alpha: 0.55, width: 2 });
+    }
+    if (m.unstableRunePos) {
+      const rSc = gridToScreen(m.unstableRunePos, iso);
+      const pulse = 0.3 + Math.sin(time * 6) * 0.14;
+      g.poly(diamond(rSc.x, rSc.y, hw - 2, hh - 1))
+        .fill({ color: 0xf59e0b, alpha: pulse })
+        .stroke({ color: 0xfef08a, alpha: 0.95, width: 2.2 });
+    }
+    for (const add of state.units) {
+      if (!add.alive || !add.bossAddKind) continue;
+      const aSc = gridToScreen(add.pos, iso);
+      const linkCol = add.bossAddKind === 'soul_totem' ? 0x38bdf8 : add.bossAddKind === 'link_minion' ? 0xf59e0b : 0xef4444;
+      g.moveTo(bSc.x, bSc.y - 20).lineTo(aSc.x, aSc.y - 16).stroke({ color: linkCol, alpha: 0.65 + Math.sin(time * 5) * 0.25, width: 2.6 });
+    }
+  }
+
+  // Leeching Aura rings
+  for (const u of state.units) {
+    if (!u.alive || !u.eliteModifiers?.includes('leeching_aura')) continue;
+    const sc = gridToScreen(u.pos, iso);
+    g.ellipse(sc.x, sc.y, iso.tileW * 1.45, iso.tileH * 1.45)
+      .stroke({ color: 0x9333ea, alpha: 0.35 + Math.sin(time * 3.5) * 0.12, width: 2 });
+  }
 }
 
 export function drawTacticalOverlays(g: Graphics, data: RenderContextData, iso: IsoConfig): void {
@@ -153,7 +200,14 @@ export function drawUnitRings(g: Graphics, state: CombatState, data: RenderConte
   }
 }
 
-export function drawUnitHudAndStatuses(g: Graphics, u: CombatUnit, x: number, y: number, iso: IsoConfig): void {
+export function drawUnitHudAndStatuses(
+  g: Graphics,
+  u: CombatUnit,
+  x: number,
+  y: number,
+  iso: IsoConfig,
+  creatureMode = false,
+): void {
   const s = iso.tileW / 56;
   if (u.statuses.length > 0) {
     const pipBaseX = x + iso.tileW * 0.34;
@@ -175,13 +229,18 @@ export function drawUnitHudAndStatuses(g: Graphics, u: CombatUnit, x: number, y:
 
   const barW = (u.isBoss ? 56 : 38) * Math.max(0.8, s);
   const barH = 5;
-  const topY = y - (u.isBoss ? 74 : 55) * s;
+  const barOffset = creatureMode ? (u.isBoss ? 46 : 36) : u.isBoss ? 74 : u.isSummon ? 46 : 55;
+  const topY = y - barOffset * s;
   g.rect(x - barW / 2 - 1, topY - 1, barW + 2, barH + 2).fill({ color: 0x0f141e, alpha: 0.88 });
   const ratio = Math.max(0, Math.min(1, u.hp / Math.max(1, u.maxHp)));
   g.rect(x - barW / 2, topY, barW * ratio, barH).fill({ color: u.team === 'player' ? 0x22c55e : 0xef4444 });
   if (u.shield > 0) {
     const shRatio = Math.max(0, Math.min(1, u.shield / Math.max(1, u.maxHp)));
     g.rect(x - barW / 2, topY - 4, barW * shRatio, 3).fill({ color: 0x38bdf8 });
+  }
+  if (u.bossMechanic?.invulnerable) {
+    g.roundRect(x - barW / 2 - 1, topY - 1, barW + 2, barH + 2, 2)
+      .stroke({ color: 0xfacc15, width: 2 });
   }
 }
 

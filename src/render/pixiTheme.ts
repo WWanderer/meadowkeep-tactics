@@ -5,6 +5,7 @@ import {
   drawArticulatedEnemy,
   drawArticulatedHero,
   drawArticulatedSummon,
+  drawCreaturePuppet,
   drawDetailedNpc,
 } from './sprites.ts';
 
@@ -33,6 +34,8 @@ export interface RendererTheme {
   wallSideDark: string;
   mudBase: string;
   mudSpeck: string;
+  hazardBase?: string;
+  hazardAccent?: string;
   waterDeep: string;
   waterShallow: string;
   waterFoam: string;
@@ -206,9 +209,140 @@ const BOG_THEME: RendererTheme = {
   emberColor: 0xd9f99d,
 };
 
+const ASHEN_FOUNDRY_THEME: RendererTheme = {
+  ...WOOLING_THEME,
+  id: 'ashen_foundry',
+  envStyle: 'citadel',
+  bg: '#4a3228',
+  bgHex: 0x4a3228,
+  outerGround: 0x4a3228,
+  outerPatchA: 0x5c3d30,
+  outerPatchB: 0x6e4733,
+  foliageDark: 0x3b261d,
+  foliageMid: 0x5c3728,
+  foliageLight: 0x9a4a2a,
+  propAccent: 0xfb923c,
+  floorBase: '#5e4338',
+  floorAlt: '#52392f',
+  wallTop: '#a8958a',
+  wallSide: '#57463e',
+  wallSideDark: '#2b201c',
+  hazardBase: '#9a3412',
+  hazardAccent: '#fb923c',
+  waterDeep: '#7c2d12',
+  waterShallow: '#c2410c',
+  waterFoam: '#fed7aa',
+  torchColor: 0xff7b29,
+  emberColor: 0xfdba74,
+};
+
+const SUNKEN_OSSUARY_THEME: RendererTheme = {
+  ...WOOLING_THEME,
+  id: 'sunken_ossuary',
+  envStyle: 'ruins',
+  bg: '#2d3b4d',
+  bgHex: 0x2d3b4d,
+  outerGround: 0x2d3b4d,
+  outerPatchA: 0x37495e,
+  outerPatchB: 0x294452,
+  foliageDark: 0x1e293b,
+  foliageMid: 0x334155,
+  foliageLight: 0x64748b,
+  propAccent: 0x67e8f9,
+  floorBase: '#435366',
+  floorAlt: '#3a4959',
+  wallTop: '#78899c',
+  wallSide: '#4f5d6e',
+  wallSideDark: '#334155',
+  hazardBase: '#0e7490',
+  hazardAccent: '#67e8f9',
+  waterDeep: '#164e63',
+  waterShallow: '#0891b2',
+  waterFoam: '#cffafe',
+  torchColor: 0x67e8f9,
+  emberColor: 0xa5f3fc,
+};
+
+const OBSIDIAN_SPIRE_THEME: RendererTheme = {
+  ...WOOLING_THEME,
+  id: 'obsidian_spire',
+  envStyle: 'citadel',
+  bg: '#31234a',
+  bgHex: 0x31234a,
+  outerGround: 0x31234a,
+  outerPatchA: 0x3e2d5e,
+  outerPatchB: 0x2a1f42,
+  foliageDark: 0x1e1633,
+  foliageMid: 0x3c2c5e,
+  foliageLight: 0x6d4fa8,
+  propAccent: 0xfacc15,
+  floorBase: '#463463',
+  floorAlt: '#3d2c57',
+  wallTop: '#68548c',
+  wallSide: '#44365e',
+  wallSideDark: '#2c2240',
+  hazardBase: '#581c87',
+  hazardAccent: '#facc15',
+  torchColor: 0xc084fc,
+  emberColor: 0xfef08a,
+};
+
+const MOONLIT_THICKET_THEME: RendererTheme = {
+  ...WOOLING_THEME,
+  id: 'moonlit_thicket',
+  envStyle: 'forest',
+  bg: '#233b3b',
+  bgHex: 0x233b3b,
+  outerGround: 0x233b3b,
+  outerPatchA: 0x2c4a49,
+  outerPatchB: 0x224042,
+  foliageDark: 0x152b2a,
+  foliageMid: 0x255248,
+  foliageLight: 0x4b8f7a,
+  propAccent: 0x6ee7b7,
+  floorBase: '#33524d',
+  floorAlt: '#2b4743',
+  wallTop: '#4f7368',
+  wallSide: '#355249',
+  wallSideDark: '#233832',
+  hazardBase: '#065f46',
+  hazardAccent: '#6ee7b7',
+  torchColor: 0x6ee7b7,
+  emberColor: 0xa7f3d0,
+};
+
+const BLIGHTED_SANCTUM_THEME: RendererTheme = {
+  ...WOOLING_THEME,
+  id: 'blighted_sanctum',
+  envStyle: 'citadel',
+  bg: '#4a2936',
+  bgHex: 0x4a2936,
+  outerGround: 0x4a2936,
+  outerPatchA: 0x5c3343,
+  outerPatchB: 0x6b2f3d,
+  foliageDark: 0x2e1620,
+  foliageMid: 0x522536,
+  foliageLight: 0x8a3a4c,
+  propAccent: 0xf43f5e,
+  floorBase: '#5e3846',
+  floorAlt: '#522f3c',
+  wallTop: '#c4a6ad',
+  wallSide: '#6e4e56',
+  wallSideDark: '#362228',
+  hazardBase: '#881337',
+  hazardAccent: '#f43f5e',
+  torchColor: 0xfb7185,
+  emberColor: 0xfecdd3,
+};
+
 export function pickTheme(mode: 'hub' | 'combat', roomIndex: number, dungeonId?: DungeonId): RendererTheme {
   if (mode === 'hub') return HUB_THEME;
   if (dungeonId === 'bramble_bog') return BOG_THEME;
+  if (dungeonId === 'ashen_foundry') return ASHEN_FOUNDRY_THEME;
+  if (dungeonId === 'sunken_ossuary') return SUNKEN_OSSUARY_THEME;
+  if (dungeonId === 'obsidian_spire') return OBSIDIAN_SPIRE_THEME;
+  if (dungeonId === 'moonlit_thicket') return MOONLIT_THICKET_THEME;
+  if (dungeonId === 'blighted_sanctum') return BLIGHTED_SANCTUM_THEME;
   if (roomIndex === 4) return BOSS_THEME;
   if (roomIndex === 3) return SHAMAN_THEME;
   if (roomIndex === 2) return OUTPOST_THEME;
@@ -223,7 +357,7 @@ function seededRand(seed: number): () => number {
   };
 }
 
-export type IsoTileKind = 'stoneA' | 'stoneB' | 'pathA' | 'pathB' | 'mud' | 'exit' | 'portal';
+export type IsoTileKind = 'stoneA' | 'stoneB' | 'pathA' | 'pathB' | 'mud' | 'hazard' | 'exit' | 'portal';
 
 export function createIsoTileCanvas(
   theme: RendererTheme,
@@ -260,13 +394,25 @@ export function createIsoTileCanvas(
     pathA: theme.pathBase,
     pathB: theme.pathAlt,
     mud: theme.mudBase,
+    hazard: theme.hazardBase ?? '#5a6e3a',
     exit: theme.exitBase,
     portal: theme.portalBase,
   };
   ctx.fillStyle = fillMap[kind];
   ctx.fillRect(0, 0, w, h);
 
-  if (kind === 'mud') {
+  if (kind === 'hazard') {
+    ctx.strokeStyle = theme.hazardAccent ?? '#bef264';
+    ctx.globalAlpha = 0.48;
+    ctx.lineWidth = scale * 1.4;
+    for (let i = -w; i < w * 2; i += 10 * scale) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i - h * 0.6, h);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  } else if (kind === 'mud') {
     for (let i = 0; i < 42; i++) {
       ctx.fillStyle = rand() > 0.45 ? theme.mudSpeck : 'rgba(0,0,0,0.24)';
       ctx.globalAlpha = 0.28 + rand() * 0.35;
@@ -363,8 +509,26 @@ export function createIsoPillarCanvas(
   ctx.closePath();
   ctx.fill();
 
-  ctx.strokeStyle = 'rgba(210, 225, 255, 0.24)';
-  ctx.lineWidth = scale * 0.85;
+  // Bright top-edge bevel highlight
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.36)';
+  ctx.lineWidth = scale * 1.1;
+  ctx.beginPath();
+  ctx.moveTo(cx - hw + scale, topY);
+  ctx.lineTo(cx, topY - hh + scale);
+  ctx.lineTo(cx + hw - scale, topY);
+  ctx.stroke();
+
+  // Crisp outer ink border around the entire pillar silhouette
+  ctx.strokeStyle = 'rgba(10, 8, 16, 0.78)';
+  ctx.lineWidth = scale * 1.4;
+  ctx.beginPath();
+  ctx.moveTo(cx, topY - hh);
+  ctx.lineTo(cx + hw, topY);
+  ctx.lineTo(cx + hw, botY);
+  ctx.lineTo(cx, botY + hh);
+  ctx.lineTo(cx - hw, botY);
+  ctx.lineTo(cx - hw, topY);
+  ctx.closePath();
   ctx.stroke();
   return canvas;
 }
@@ -393,11 +557,16 @@ export function createGlowCanvas(size = 256): HTMLCanvasElement {
 export class SpriteTextureCache {
   private cache = new Map<string, Texture>();
 
-  public getUnitTexture(u: CombatUnit, facing: 1 | -1, flashing: boolean): Texture {
+  public getUnitTexture(
+    u: CombatUnit,
+    facing: 1 | -1,
+    flashing: boolean,
+    creatureMode = false,
+  ): Texture {
     const hasShield = u.shield > 0;
     const hasBuff = u.buffs.length > 0;
     const kind = u.isSummon ? (u.summonKind ?? 'turret') : u.team === 'player' ? (u.classId ?? 'brawler') : (u.enemyKind ?? 'wooling');
-    const key = `u:${u.isSummon ? 's' : u.team}:${kind}:${u.color}:${u.accentColor}:${u.isBoss ? 1 : 0}:${facing}:${flashing ? 1 : 0}:${hasShield ? 1 : 0}:${hasBuff ? 1 : 0}`;
+    const key = `u:${creatureMode ? 'c' : 'f'}:${u.isSummon ? 's' : u.team}:${kind}:${u.color}:${u.accentColor}:${u.isBoss ? 1 : 0}:${facing}:${flashing ? 1 : 0}:${hasShield ? 1 : 0}:${hasBuff ? 1 : 0}`;
     const existing = this.cache.get(key);
     if (existing) return existing;
 
@@ -411,7 +580,9 @@ export class SpriteTextureCache {
       const anim = createDefaultAnim(facing);
       const vis = { hpRatio: 1, shield: u.shield, hasBuff };
       const scale = u.isBoss ? 1.55 : 1.5;
-      if (u.isSummon) {
+      if (creatureMode) {
+        drawCreaturePuppet(ctx, w / 2, h * 0.84, scale * 1.1, u.team, u.color, u.accentColor, Boolean(u.isBoss), Boolean(u.isSummon), flashing, anim);
+      } else if (u.isSummon) {
         drawArticulatedSummon(ctx, w / 2, h * 0.84, scale, kind, u.color, u.accentColor, 0.8, flashing, anim, vis);
       } else if (u.team === 'player' && u.classId) {
         drawArticulatedHero(ctx, w / 2, h * 0.84, scale, kind, u.color, u.accentColor, 0.8, flashing, anim, vis);

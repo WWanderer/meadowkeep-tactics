@@ -1,18 +1,30 @@
-import type { AoEShape, CombatUnit, GridPos, Spell, TileType } from '../types.ts';
+import type { AoEShape, BiomeHazardKind, CombatUnit, GridPos, Spell, TileType } from '../types.ts';
 import { CARDINAL_DIRS, inBounds, manhattan, posKey, samePos } from './iso.ts';
 
 export function isWalkableTile(tile: TileType): boolean {
-  return tile === 'floor' || tile === 'mud' || tile === 'exit' || tile === 'portal';
+  return (
+    tile === 'floor' ||
+    tile === 'mud' ||
+    tile === 'hazard' ||
+    tile === 'exit' ||
+    tile === 'portal'
+  );
 }
 
-export function getTileMoveCost(tile: TileType): number {
-  return tile === 'mud' ? 2 : 1;
+export function getTileMoveCost(tile: TileType, hazardKind?: BiomeHazardKind): number {
+  if (tile === 'mud') return 2;
+  if (tile === 'hazard' && hazardKind === 'briar') return 2;
+  return 1;
 }
 
-export function getPathMoveCost(path: GridPos[], tiles: TileType[][]): number {
+export function getPathMoveCost(
+  path: GridPos[],
+  tiles: TileType[][],
+  hazardKind?: BiomeHazardKind,
+): number {
   let cost = 0;
   for (const p of path) {
-    cost += getTileMoveCost(tiles[p.y]?.[p.x] ?? 'floor');
+    cost += getTileMoveCost(tiles[p.y]?.[p.x] ?? 'floor', hazardKind);
   }
   return cost;
 }
@@ -35,6 +47,7 @@ export function getReachableCells(
   maxSteps: number,
   tiles: TileType[][],
   blocked: Set<string>,
+  hazardKind?: BiomeHazardKind,
 ): Map<string, GridPos[]> {
   const height = tiles.length;
   const width = tiles[0]?.length ?? 0;
@@ -63,7 +76,7 @@ export function getReachableCells(
       if (!isWalkableTile(tile)) continue;
       if (blocked.has(key)) continue;
 
-      const stepCost = getTileMoveCost(tile);
+      const stepCost = getTileMoveCost(tile, hazardKind);
       // Allow a 1-MP single step onto adjacent mud if unit hasn't moved yet
       const effectiveCost = cur.cost === 0 && stepCost > maxSteps && maxSteps >= 1 ? maxSteps : cur.cost + stepCost;
       if (effectiveCost > maxSteps) continue;
@@ -178,7 +191,7 @@ export function hasLineOfSight(
     const key = `${gx},${gy}`;
     if (key === fromKey || key === toKey) continue;
     const tile = tiles[gy][gx];
-    if (tile === 'wall' || tile === 'void') return false;
+    if (tile === 'wall') return false;
     if (blockers.has(key)) return false;
   }
   return true;

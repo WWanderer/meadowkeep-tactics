@@ -1,8 +1,10 @@
+import { BIOMES } from '../data/biomes.ts';
 import { ITEM_SETS, rollItemInstance } from '../data/items.ts';
 import { MAX_SPELL_RANK, SPELLS } from '../data/spells.ts';
 import {
   type Blessing,
   type CraftingRecipe,
+  type DungeonId,
   ELEMENT_ORDER,
   type ElementId,
   emptyCharacteristicAlloc,
@@ -211,6 +213,7 @@ export function rollMaterialDrops(
   defeated: EnemyKind[],
   isElite = false,
   isBoss = false,
+  dungeonId?: DungeonId,
 ): Partial<Record<MaterialId, number>> {
   const drops: Partial<Record<MaterialId, number>> = {};
   const add = (id: MaterialId, n: number) => {
@@ -227,6 +230,11 @@ export function rollMaterialDrops(
     else if (kind === 'acid_spitter' || kind === 'mire_brute') add('bog_sludge', isElite ? 2 : 1);
     else if (kind === 'spore_weaver') add('spore_cap', isElite ? 2 : 1);
     else if (kind === 'bog_matriarch') add('matriarch_heart', 2);
+  }
+  if (dungeonId && BIOMES[dungeonId]) {
+    const mats = BIOMES[dungeonId].dropMaterials;
+    if (mats.length > 0 && isBoss) add(mats[mats.length - 1], 1);
+    else if (mats.length > 0 && isElite) add(mats[0], 1);
   }
   if (isBoss) add('forge_dust', 4);
   else if (isElite) add('forge_dust', 2);

@@ -1476,3 +1476,103 @@ export function drawUnitPortrait(canvas: HTMLCanvasElement, unit: CombatUnit): v
     );
   }
 }
+
+export function drawCreaturePuppet(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  team: 'player' | 'enemy',
+  color: string,
+  accent: string,
+  isBoss: boolean,
+  isSummon: boolean,
+  flashing: boolean,
+  anim: UnitAnimState,
+): void {
+  const s = scale * (isBoss ? 1.15 : isSummon ? 0.72 : 0.88);
+  const body = flashing ? '#ffffff' : color;
+  const trim = flashing ? '#ffffff' : accent;
+
+  ctx.save();
+  ctx.translate(x + anim.lungeX * 0.4 + anim.recoilX * 0.4, y + anim.lungeY * 0.4 + anim.recoilY * 0.4);
+  ctx.scale(s, s);
+
+  // Soft ground shadow
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
+  ctx.beginPath();
+  ctx.ellipse(0, 2, 13, 6, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Compact Dofus-style puppet body
+  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = team === 'player' ? '#0f172a' : '#2a0f12';
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.moveTo(-10, -2);
+  ctx.quadraticCurveTo(-12, -22, 0, -24);
+  ctx.quadraticCurveTo(12, -22, 10, -2);
+  ctx.quadraticCurveTo(0, 4, -10, -2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Accent collar / headband stripe
+  if (!flashing) {
+    ctx.fillStyle = trim;
+    ctx.beginPath();
+    ctx.ellipse(0, -10, 9.5, 3.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Expressive puppet eyes
+  if (!flashing) {
+    const dir = anim.facing >= 0 ? 1 : -1;
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.ellipse(-3 + dir * 2, -16, 1.9, 2.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(3.5 + dir * 2, -16, 1.9, 2.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(-3.5 + dir * 2, -17, 0.8, 0, Math.PI * 2);
+    ctx.arc(3 + dir * 2, -17, 0.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Tiny boss crown
+  if (isBoss && !flashing) {
+    ctx.fillStyle = '#facc15';
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-6, -24);
+    ctx.lineTo(-7, -31);
+    ctx.lineTo(-2.5, -27.5);
+    ctx.lineTo(0, -33);
+    ctx.lineTo(2.5, -27.5);
+    ctx.lineTo(7, -31);
+    ctx.lineTo(6, -24);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Tiny floating summon diamond pip
+  if (isSummon && !flashing) {
+    ctx.fillStyle = '#a7f3d0';
+    ctx.strokeStyle = '#065f46';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(0, -31);
+    ctx.lineTo(4, -27);
+    ctx.lineTo(0, -23);
+    ctx.lineTo(-4, -27);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
