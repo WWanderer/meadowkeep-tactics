@@ -56,13 +56,13 @@ import {
   upgradeHeroSpell,
 } from './engine/progression.ts';
 import { clearSave, createInitialSave, loadSave, persistSave } from './engine/save.ts';
-import {
-  CanvasRenderer,
-  type DyingUnitVisual,
-  type FloatingText,
-  type Particle,
-  type SpellVfx,
-} from './render/canvasRenderer.ts';
+import { PixiRenderer } from './render/pixiRenderer.ts';
+import type {
+  DyingUnitVisual,
+  FloatingText,
+  Particle,
+  SpellVfx,
+} from './render/renderTypes.ts';
 import { createDefaultAnim, type UnitAnimState } from './render/sprites.ts';
 import {
   type Blessing,
@@ -84,7 +84,7 @@ class GameApp {
   private save: SaveState;
   private sound = new SoundEngine();
   private canvas: HTMLCanvasElement;
-  private renderer: CanvasRenderer;
+  private renderer: PixiRenderer;
   private hud: HudView;
 
   private mode: 'hub' | 'combat' = 'hub';
@@ -153,7 +153,8 @@ class GameApp {
     this.hubVisualPos = { ...this.save.hubPos };
 
     this.canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
-    this.renderer = new CanvasRenderer(this.canvas);
+    this.renderer = new PixiRenderer(this.canvas);
+    void this.renderer.init();
     this.hud = new HudView({
       onOpenParty: () => this.openModal(() => this.hud.openPartyModal(this.save, undefined, this.mode === 'combat')),
       onOpenQuests: () => this.openModal(() => this.hud.openQuestModal(this.save)),
@@ -469,6 +470,11 @@ class GameApp {
     window.addEventListener('keydown', (e) => {
       if (this.modalOpen) {
         if (e.key === 'Escape' && !this.modalLocked) this.closeModal();
+        return;
+      }
+      if (e.code === 'KeyT') {
+        const on = this.renderer.toggleTacticalMode();
+        this.hud.showToast(on ? 'Tactical Mode: On' : 'Tactical Mode: Off');
         return;
       }
       if (this.mode !== 'combat' || !this.combat || this.enemyActing) return;
