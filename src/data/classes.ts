@@ -2,10 +2,10 @@ import { type ElementId, emptyCharacteristicAlloc, type Hero, type HeroClassId, 
 import { rollItemInstance } from './items.ts';
 
 export const CLASS_ELEMENTS: Record<HeroClassId, [ElementId, ElementId, ElementId]> = {
-  brawler:    ['earth', 'fire',  'wind'],
+  berserker:  ['fire',  'dark',  'wind'],
   archer:     ['wind',  'fire',  'water'],
   healer:     ['light', 'water', 'wind'],
-  tank:       ['earth', 'light', 'dark'],
+  paladin:    ['light', 'earth', 'water'],
   artificer:  ['fire',  'earth', 'light'],
   summoner:   ['water', 'earth', 'dark'],
   mage:       ['fire',  'water', 'dark'],
@@ -19,33 +19,33 @@ export const CLASS_ELEMENTS: Record<HeroClassId, [ElementId, ElementId, ElementI
 export function createAllHeroes(): Hero[] {
   return [
     {
-      id: 'hero_brawler',
+      id: 'hero_berserker',
       name: 'Bram',
-      classId: 'brawler',
-      color: '#e67e22',
-      accentColor: '#fce5b8',
+      classId: 'berserker',
+      color: '#dc2626',
+      accentColor: '#fecaca',
       level: 1,
       xp: 0,
       baseStats: {
-        maxHp: 115,
+        maxHp: 130,
         ap: 6,
         mp: 4,
         range: 0,
-        initiative: 95,
+        initiative: 98,
         guile: 10,
         elem: zeroElementStats(),
         res: zeroElementStats(),
       },
       charPointsAlloc: emptyCharacteristicAlloc(),
       spellIds: [
-        // Earth
-        'brawler_haymaker', 'brawler_rock_throw', 'brawler_sunder', 'brawler_tremor', 'brawler_earthshatter',
         // Fire
-        'brawler_cinder_jab', 'brawler_burning_thrust', 'brawler_whirlwind', 'brawler_blazing_rush', 'brawler_inferno_slam',
+        'berserker_blood_cleave', 'berserker_cauterize_fang', 'berserker_crimson_nova', 'berserker_immolation_lunge', 'berserker_hemorrhage_pyre',
+        // Dark
+        'berserker_blood_drink', 'berserker_sanguine_lash', 'berserker_vein_rend', 'berserker_crimson_feast', 'berserker_exsanguinate',
         // Wind
-        'brawler_gust_shove', 'brawler_gale_hook', 'brawler_gale_sweep', 'brawler_vacuum_clap', 'brawler_tempest_haymaker',
+        'berserker_blood_pull', 'berserker_gale_reap', 'berserker_assault_swap', 'berserker_tempest_rush', 'berserker_maelstrom_fury',
         // Neutral
-        'brawler_vault_leap', 'brawler_iron_guard', 'brawler_battle_cry', 'brawler_shoulder_swap', 'brawler_unstoppable',
+        'berserker_blood_pact', 'berserker_transposition', 'berserker_coagulation', 'berserker_reckless_leap', 'berserker_undying_rage',
       ],
       equipment: {
         weapon: rollItemInstance('w_wood_gauntlet', 'midpoint'),
@@ -118,11 +118,11 @@ export function createAllHeroes(): Hero[] {
       },
     },
     {
-      id: 'hero_tank',
+      id: 'hero_paladin',
       name: 'Orin',
-      classId: 'tank',
-      color: '#2e86de',
-      accentColor: '#d6ecff',
+      classId: 'paladin',
+      color: '#1d4ed8',
+      accentColor: '#fde047',
       level: 1,
       xp: 0,
       baseStats: {
@@ -130,21 +130,21 @@ export function createAllHeroes(): Hero[] {
         ap: 6,
         mp: 4,
         range: 0,
-        initiative: 85,
+        initiative: 88,
         guile: 12,
         elem: zeroElementStats(),
         res: zeroElementStats(),
       },
       charPointsAlloc: emptyCharacteristicAlloc(),
       spellIds: [
-        // Earth
-        'tank_shield_bash', 'tank_tremor_hook', 'tank_rattle_smash', 'tank_gravity_glyph', 'tank_tectonic_crash',
         // Light
-        'tank_crusader_strike', 'tank_radiant_lance', 'tank_consecrate', 'tank_judgment_brand', 'tank_solar_bastion',
-        // Dark
-        'tank_reaver_cleave', 'tank_dread_chain', 'tank_blood_siphon', 'tank_abyssal_roar', 'tank_doom_guillotine',
+        'paladin_radiant_smite', 'paladin_zeal_strike', 'paladin_judgment_smite', 'paladin_sunbreaker', 'paladin_divine_execution',
+        // Earth
+        'paladin_bastion_smite', 'paladin_oath_chain', 'paladin_shield_slam', 'paladin_crushing_vow', 'paladin_cataclysm_smite',
+        // Water
+        'paladin_mending_smite', 'paladin_lay_on_hands', 'paladin_purifying_smite', 'paladin_blessing_of_grace', 'paladin_martyr_smite',
         // Neutral
-        'tank_shield_charge', 'tank_challenging_roar', 'tank_aegis_dome', 'tank_bodyguard_swap', 'tank_iron_citadel',
+        'paladin_aura_protection', 'paladin_aura_dread', 'paladin_challenging_roar', 'paladin_righteous_charge', 'paladin_aura_sanctuary',
       ],
       equipment: {
         weapon: rollItemInstance('w_wood_gauntlet', 'midpoint'),

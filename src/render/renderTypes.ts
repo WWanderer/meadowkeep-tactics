@@ -10,6 +10,13 @@ export interface FloatingText {
   color: string;
   life: number;
   maxLife: number;
+  holdTime: number;
+  unitId?: string;
+  fontSize?: number;
+  isCrit?: boolean;
+  delay?: number;
+  badgeBg?: string;
+  badgeBorder?: string;
 }
 
 export interface SpellVfx {

@@ -396,7 +396,7 @@ export class SpriteTextureCache {
   public getUnitTexture(u: CombatUnit, facing: 1 | -1, flashing: boolean): Texture {
     const hasShield = u.shield > 0;
     const hasBuff = u.buffs.length > 0;
-    const kind = u.isSummon ? (u.summonKind ?? 'turret') : u.team === 'player' ? (u.classId ?? 'brawler') : (u.enemyKind ?? 'wooling');
+    const kind = u.isSummon ? (u.summonKind ?? 'turret') : u.team === 'player' ? (u.classId ?? 'berserker') : (u.enemyKind ?? 'wooling');
     const key = `u:${u.isSummon ? 's' : u.team}:${kind}:${u.color}:${u.accentColor}:${u.isBoss ? 1 : 0}:${facing}:${flashing ? 1 : 0}:${hasShield ? 1 : 0}:${hasBuff ? 1 : 0}`;
     const existing = this.cache.get(key);
     if (existing) return existing;

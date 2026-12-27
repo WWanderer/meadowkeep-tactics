@@ -1073,6 +1073,32 @@ class GameApp {
   }
 
   private processCombatEvents(events: CombatEvent[]): void {
+    // Clear stale floating texts on any unit hit by this batch (keep unrelated units' texts)
+    const affectedUnitIds = new Set<string>();
+    for (const ev of events) {
+      if (
+        ev.type === 'damage' ||
+        (ev.type === 'heal' && ev.amount > 0) ||
+        ev.type === 'shield' ||
+        ev.type === 'buff' ||
+        ev.type === 'status' ||
+        ev.type === 'tackle'
+      ) {
+        affectedUnitIds.add(ev.unitId);
+      }
+    }
+    if (affectedUnitIds.size > 0) {
+      this.floatingTexts = this.floatingTexts.filter(
+        (ft) => !ft.unitId || !affectedUnitIds.has(ft.unitId),
+      );
+    }
+    const unitStack = new Map<string, number>();
+    const nextStack = (unitId: string): { yOffset: number; delay: number } => {
+      const idx = unitStack.get(unitId) ?? 0;
+      unitStack.set(unitId, idx + 1);
+      return { yOffset: idx * 28, delay: idx * 0.06 };
+    };
+
     for (const ev of events) {
       if (ev.type === 'log') {
         // Structured log entries are already recorded inside CombatState.logGroups
@@ -1125,9 +1151,11 @@ class GameApp {
         const icon =
           ev.damageType === 'collision' ? ' 💥' : el ? ` ${ELEMENTS[el].icon}` : ' ☠️';
         const critPrefix = ev.isCrit ? 'CRIT! ' : '';
+        const st = nextStack(ev.unitId);
         this.floatingTexts.push({
-          x: sc.x + (Math.random() - 0.5) * 14,
-          y: sc.y - 48,
+          unitId: ev.unitId,
+          x: sc.x,
+          y: sc.y - 54 - st.yOffset,
           text:
             total === 0
               ? `IMMUNE${icon}`
@@ -1135,8 +1163,12 @@ class GameApp {
                 ? `${critPrefix}-${total}${icon} (${ev.shieldAbsorbed}🛡)`
                 : `${critPrefix}-${ev.amount}${icon}`,
           color,
-          life: 0.95,
-          maxLife: 0.95,
+          life: ev.isCrit ? 1.85 : 1.7,
+          maxLife: ev.isCrit ? 1.85 : 1.7,
+          holdTime: ev.isCrit ? 1.2 : 1.1,
+          fontSize: ev.isCrit ? 28 : 22,
+          isCrit: ev.isCrit,
+          delay: st.delay,
         });
         if (ev.damageType === 'collision' || total >= 24 || ev.isCrit) {
           this.hitStopTimer = 0.055;
@@ -1148,86 +1180,147 @@ class GameApp {
         const sc = gridToScreen(ev.pos, this.renderer.iso);
         const color = ev.element ? ELEMENTS[ev.element].color : '#2ecc71';
         const icon = ev.element ? ` ${ELEMENTS[ev.element].icon}` : '';
+        const st = nextStack(ev.unitId);
         this.floatingTexts.push({
+          unitId: ev.unitId,
           x: sc.x,
-          y: sc.y - 52,
+          y: sc.y - 54 - st.yOffset,
           text: `+${ev.amount}${icon}`,
           color,
-          life: 0.95,
-          maxLife: 0.95,
+          life: 1.7,
+          maxLife: 1.7,
+          holdTime: 1.1,
+          fontSize: 22,
+          delay: st.delay,
         });
         this.spawnParticles(sc.x, sc.y - 22, color, 6);
       } else if (ev.type === 'shield') {
         const sc = gridToScreen(ev.pos, this.renderer.iso);
+        const st = nextStack(ev.unitId);
         this.floatingTexts.push({
+          unitId: ev.unitId,
           x: sc.x,
-          y: sc.y - 52,
+          y: sc.y - 54 - st.yOffset,
           text: `+${ev.amount} 🛡`,
           color: '#5dade2',
-          life: 0.95,
-          maxLife: 0.95,
+          life: 1.7,
+          maxLife: 1.7,
+          holdTime: 1.1,
+          fontSize: 22,
+          delay: st.delay,
         });
       } else if (ev.type === 'buff') {
         const sc = gridToScreen(ev.pos, this.renderer.iso);
+        const st = nextStack(ev.unitId);
         this.floatingTexts.push({
+          unitId: ev.unitId,
           x: sc.x,
-          y: sc.y - 56,
+          y: sc.y - 54 - st.yOffset,
           text: ev.label,
           color: '#f9e79f',
-          life: 1.0,
-          maxLife: 1.0,
+          life: 1.65,
+          maxLife: 1.65,
+          holdTime: 1.05,
+          fontSize: 18,
+          delay: st.delay,
         });
       } else if (ev.type === 'status') {
         const sc = gridToScreen(ev.pos, this.renderer.iso);
-        this.floatingTexts.push({
-          x: sc.x,
-          y: sc.y - 58,
-          text: ev.label,
-          color: ev.color,
-          life: 1.05,
-          maxLife: 1.05,
-        });
+        const st = nextStack(ev.unitId);
+        if (ev.drainResult?.stat === 'ap') {
+          this.floatingTexts.push({
+            unitId: ev.unitId,
+            x: sc.x,
+            y: sc.y - 54 - st.yOffset,
+            text: `${ev.label} ★`,
+            color: '#38bdf8',
+            life: 1.8,
+            maxLife: 1.8,
+            holdTime: 1.15,
+            fontSize: 21,
+            delay: st.delay,
+          });
+        } else if (ev.drainResult?.stat === 'mp') {
+          this.floatingTexts.push({
+            unitId: ev.unitId,
+            x: sc.x,
+            y: sc.y - 54 - st.yOffset,
+            text: `${ev.label} 🥾`,
+            color: '#2dd4bf',
+            life: 1.8,
+            maxLife: 1.8,
+            holdTime: 1.15,
+            fontSize: 21,
+            delay: st.delay,
+          });
+        } else {
+          this.floatingTexts.push({
+            unitId: ev.unitId,
+            x: sc.x,
+            y: sc.y - 54 - st.yOffset,
+            text: ev.label,
+            color: ev.color,
+            life: 1.65,
+            maxLife: 1.65,
+            holdTime: 1.05,
+            fontSize: 18,
+            delay: st.delay,
+          });
+        }
       } else if (ev.type === 'zone_place') {
         const sc = gridToScreen(ev.pos, this.renderer.iso);
         this.floatingTexts.push({
           x: sc.x,
-          y: sc.y - 38,
+          y: sc.y - 42,
           text: ev.name,
           color: ev.zoneKind === 'trap' ? '#f59e0b' : '#c084fc',
-          life: 0.9,
-          maxLife: 0.9,
+          life: 1.65,
+          maxLife: 1.65,
+          holdTime: 1.05,
+          fontSize: 18,
         });
         this.sound.play('shield');
       } else if (ev.type === 'zone_trigger') {
         const sc = gridToScreen(ev.pos, this.renderer.iso);
         this.floatingTexts.push({
           x: sc.x,
-          y: sc.y - 42,
+          y: sc.y - 46,
           text: `⚡ ${ev.name}`,
           color: '#fde047',
-          life: 0.95,
-          maxLife: 0.95,
+          life: 1.65,
+          maxLife: 1.65,
+          holdTime: 1.05,
+          fontSize: 18,
         });
         this.sound.play(ev.zoneKind === 'trap' ? 'slam' : 'magic');
       } else if (ev.type === 'tackle') {
         const sc = gridToScreen(ev.pos, this.renderer.iso);
+        const st = nextStack(ev.unitId);
         this.floatingTexts.push({
+          unitId: ev.unitId,
           x: sc.x,
-          y: sc.y - 60,
+          y: sc.y - 54 - st.yOffset,
           text: `🔒 -${ev.mpTax}MP -${ev.apTax}AP`,
           color: '#fbbf24',
-          life: 1.0,
-          maxLife: 1.0,
+          life: 1.75,
+          maxLife: 1.75,
+          holdTime: 1.1,
+          fontSize: 20,
+          delay: st.delay,
         });
       } else if (ev.type === 'boss_phase') {
         const sc = gridToScreen(ev.pos, this.renderer.iso);
         this.floatingTexts.push({
+          unitId: ev.unitId,
           x: sc.x,
-          y: sc.y - 72,
+          y: sc.y - 76,
           text: ev.label,
           color: '#f59e0b',
-          life: 1.4,
-          maxLife: 1.4,
+          life: 1.9,
+          maxLife: 1.9,
+          holdTime: 1.25,
+          fontSize: 24,
+          isCrit: true,
         });
         this.hud.showTurnBanner('👑 Royal Gobking enters Phase 2!', true);
         this.sound.play('slam');
@@ -1378,9 +1471,15 @@ class GameApp {
       else this.unitFlash.set(id, next);
     }
 
-    // Floating text decay
+    // Floating text decay (staggered delay + gentle hold-then-fade rise)
     for (const ft of this.floatingTexts) {
-      ft.y -= 28 * dt;
+      if ((ft.delay ?? 0) > 0) {
+        ft.delay = Math.max(0, (ft.delay ?? 0) - dt);
+        continue;
+      }
+      const elapsed = ft.maxLife - ft.life;
+      const speed = elapsed < ft.holdTime ? 14 : 26;
+      ft.y -= speed * dt;
       ft.life -= dt;
     }
     this.floatingTexts = this.floatingTexts.filter((ft) => ft.life > 0);

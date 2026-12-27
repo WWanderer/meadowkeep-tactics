@@ -70,10 +70,10 @@ export type MaterialId =
   | 'matriarch_heart';
 export type SetId = 'wooling' | 'slime' | 'goblin' | 'gobking' | 'bog';
 export type HeroClassId =
-  | 'brawler'
+  | 'berserker'
   | 'archer'
   | 'healer'
-  | 'tank'
+  | 'paladin'
   | 'artificer'
   | 'summoner'
   | 'mage'
@@ -116,6 +116,7 @@ export type BuffStat =
   | 'all_res'
   | 'crit_chance'
   | 'crit_mult'
+  | 'dmg_pct'
   | ElementId
   | 'res_earth'
   | 'res_wind'
@@ -123,6 +124,15 @@ export type BuffStat =
   | 'res_water'
   | 'res_light'
   | 'res_dark';
+
+export type AuraKind = 'protection' | 'dread' | 'sanctuary';
+
+export interface UnitAura {
+  kind: AuraKind;
+  radius: number;
+  value: number;
+  turnsLeft: number;
+}
 
 export interface StatusEffect {
   kind: StatusKind;
@@ -248,9 +258,17 @@ export type SpellEffect =
       bonusDmgPerDebuffPct?: number;
       bonusDmgIfThrownThisTurn?: number;
       bonusDmgIfCarrying?: number;
+      bonusDmgIfTaunted?: number;
     }
   | { kind: 'heal'; amount: number; element?: ElementId; target: 'ally' | 'self' | 'any' | 'summon' }
-  | { kind: 'shield'; amount: number; target: 'ally' | 'self' | 'any' | 'summon'; bonusPerCharge?: number }
+  | {
+      kind: 'shield';
+      amount: number;
+      target: 'ally' | 'self' | 'any' | 'summon';
+      bonusPerCharge?: number;
+      bonusPerMissingHpPct?: number;
+    }
+  | { kind: 'activate_aura'; auraKind: AuraKind; radius: number; value: number; duration: number }
   | { kind: 'cleanse'; count: number; target: 'ally' | 'self' | 'any' | 'summon' }
   | { kind: 'push'; tiles: number; diagonalTiles?: number; target: 'enemy' | 'any'; pushFromCenter?: boolean }
   | { kind: 'pull'; tiles: number; target: 'enemy' | 'any'; pullToCenter?: boolean }
@@ -354,6 +372,7 @@ export interface Spell {
   refundApOnKill?: number;
   cdReduceOnCritKill?: number;
   refundChargeOnKill?: number;
+  selfHpCostPct?: number;
 }
 
 export interface ItemSetBonus {
@@ -494,6 +513,7 @@ export interface CombatUnit {
   carriedById?: string;
   thrownThisTurn?: boolean;
   arcaneCharge?: number;
+  activeAura?: UnitAura;
   bestElement?: ElementId;
   initiative: number;
   rangeBonus: number;

@@ -1,3 +1,4 @@
+import { getSpellIconSvg } from './spellIcons.ts';
 import { CLASS_ELEMENTS } from '../data/classes.ts';
 import { DIFFICULTIES, DIFFICULTY_ORDER, DUNGEON_ORDER, DUNGEONS } from '../data/dungeons.ts';
 import {
@@ -16,6 +17,9 @@ import { getRank3PerkLabel, getScaledSpell, MAX_SPELL_RANK, SPELLS } from '../da
 import {
   buffLabel,
   getActiveUnit,
+  getBerserkerPassive,
+  getEffectiveCritChance,
+  getEffectiveCritMult,
   getEffectiveGuile,
   getEffectiveRes,
   isHeavyLocker,
@@ -479,7 +483,7 @@ export class HudView {
             const sid = orderedUnlockedIds[idx];
             const hk = idx < 10 ? `${(idx + 1) % 10}` : `⇧${(idx - 9) % 10}`;
             if (!sid) {
-              return `<div class="spell-slot empty-slot" data-slot-idx="${idx}"><span class="hotkey">${hk}</span></div>`;
+              return `<div class="spell-slot empty-slot" data-slot-idx="${idx}"></div>`;
             }
             const rank = active.spellRanks?.[sid] ?? 1;
             const s = getScaledSpell(sid, rank);
@@ -489,44 +493,26 @@ export class HudView {
             const disabled = !isPlayerTurn || active.ap < s.apCost || cd > 0 || casts >= s.maxCastsPerTurn;
             const sel = selectedSpellId === sid ? 'selected' : '';
             const elMeta = s.element === 'neutral' ? NEUTRAL_META : ELEMENTS[s.element];
-            const rangeStr =
-              s.minRange === s.maxRange
-                ? `${s.maxRange}`
-                : `${s.minRange}-${s.maxRange + (s.maxRange > 1 && s.rangeModifiable !== false ? active.rangeBonus : 0)}`;
             const { icon } = getSpellVisual(s.id, s.element, s.effects);
-            const aoeGlyph =
-              s.aoe === 'cross1'
-                ? '✦'
-                : s.aoe === 'ring1' || s.aoe === 'circle1' || s.aoe === 'circle2'
-                  ? '◎'
-                  : s.aoe === 'line2' || s.aoe === 'staff'
-                    ? '━'
-                    : s.aoe === 'hammer'
-                      ? '⊤'
-                      : s.aoe === 'cone'
-                        ? '◢'
-                        : '';
             const overlayText =
               cd > 0 ? `CD${cd}` : casts >= s.maxCastsPerTurn ? 'MAX' : active.ap < s.apCost ? `${s.apCost}` : '';
-            const rankBadge = rank > 1 ? `<span class="rank-pip">R${rank}</span>` : '';
             return `
               <button class="spell-slot ${sel}" draggable="true" data-slot-idx="${idx}" data-spell="${sid}" aria-label="${escapeAttr(s.name)}" style="--spell-accent:${elMeta.color}" ${disabled ? 'disabled' : ''}>
-                <span class="hotkey">${hk}</span>
-                <span class="ap-tag">${s.apCost}</span>
-                <span class="el-dot" style="background:${elMeta.color}"></span>
-                ${rankBadge}
                 <span class="spell-icon">${icon}</span>
-                ${aoeGlyph ? `<span class="aoe-glyph">${aoeGlyph}</span>` : ''}
                 ${overlayText ? `<div class="cd-overlay">${overlayText}</div>` : ''}
-                <div class="spell-tooltip">
-                  <strong>${elMeta.icon} ${escapeHtml(s.name)}${rank > 1 ? ` (R${rank})` : ''}</strong> (${s.apCost} AP)<br/>
-                  ${escapeHtml(s.description)}<br/>
-                  <span class="muted">Rng ${rangeStr} • ${s.rangeType} • ${s.requiresLoS ? 'LoS' : 'No LoS'} • ${formatAoELabel(s.aoe)}${s.cooldown > 0 ? ` • CD ${s.cooldown}` : ''}</span>
-                </div>
+                ${buildDofusSpellTooltip(s, rank, hk, active, icon, elMeta.color)}
               </button>
             `;
           }).join('')
         : `<div class="muted" style="padding: 16px; grid-column: 1 / -1;">${isEnemyActing ? 'Enemy taking turn...' : 'Waiting...'}</div>`;
+
+    const bPassive = active ? getBerserkerPassive(active) : { dmgBonusPct: 0, dmgReductionPct: 0 };
+    const passiveBadge = bPassive.dmgBonusPct > 0
+      ? `<span class="res-chip" style="color:#fca5a5;border-color:#dc2626;">🩸 +${Math.round(bPassive.dmgBonusPct * 100)}% / -${Math.round(bPassive.dmgReductionPct * 100)}%</span>`
+      : '';
+    const auraBadge = active?.activeAura
+      ? `<span class="res-chip" style="color:#fde047;border-color:#eab308;">✨ ${active.activeAura.kind === 'protection' ? 'Prot' : active.activeAura.kind === 'dread' ? 'Dread' : 'Sanc'} ${active.activeAura.turnsLeft}t</span>`
+      : '';
 
     this.bottomEl.innerHTML = `
       <div class="combat-bar">
@@ -545,6 +531,7 @@ export class HudView {
               <span class="res-chip ap">⚡ ${active?.ap ?? 0}</span>
               <span class="res-chip mp">🥾 ${active?.mp ?? 0}</span>
               <span class="res-chip guile">🎭 ${active ? getEffectiveGuile(active) : 0}</span>
+              ${passiveBadge}${auraBadge}
             </div>
           </div>
         </div>
@@ -2166,25 +2153,7 @@ function getSpellVisual(
   effects: { kind: string; zoneKind?: string; status?: string }[],
 ): { icon: string; accent: string } {
   const accent = element === 'neutral' ? NEUTRAL_META.color : ELEMENTS[element].color;
-  const zoneEff = effects.find((e) => e.kind === 'place_zone');
-  if (zoneEff) return { icon: zoneEff.zoneKind === 'trap' ? '🪤' : zoneEff.zoneKind === 'puddle' ? '🧪' : '💠', accent };
-  if (effects.some((e) => e.kind === 'invisibility')) return { icon: '👻', accent };
-  if (effects.some((e) => e.kind === 'carry')) return { icon: '🤲', accent };
-  if (effects.some((e) => e.kind === 'throw')) return { icon: '🚀', accent };
-  if (effects.some((e) => e.kind === 'arcane_charge')) return { icon: '✨', accent };
-  if (effects.some((e) => e.kind === 'all_reactions')) return { icon: '⚗️', accent };
-  if (effects.some((e) => e.kind === 'summon')) return { icon: '🤖', accent };
-  if (effects.some((e) => e.kind === 'teleport')) return { icon: '🦘', accent };
-  if (effects.some((e) => e.kind === 'swap')) return { icon: '🔄', accent };
-  if (effects.some((e) => e.kind === 'jump_behind')) return { icon: '🤼', accent };
-  if (effects.some((e) => e.kind === 'push' || e.kind === 'pull')) return { icon: '💨', accent };
-  if (effects.some((e) => e.kind === 'heal')) return { icon: '💚', accent };
-  if (effects.some((e) => e.kind === 'shield')) return { icon: '🛡️', accent };
-  if (effects.some((e) => e.kind === 'cleanse')) return { icon: '✨', accent };
-  if (effects.some((e) => e.kind === 'buff')) return { icon: '⚡', accent };
-  if (effects.some((e) => e.kind === 'status' && e.status === 'poison')) return { icon: '☠️', accent };
-  if (spellId.startsWith('archer_')) return { icon: '🏹', accent };
-  return { icon: element === 'neutral' ? '⚪' : ELEMENTS[element].icon, accent };
+  return { icon: getSpellIconSvg(spellId, element, effects), accent };
 }
 
 function isLightColor(hex: string): boolean {
@@ -2314,6 +2283,144 @@ function buildSpellEffectsRows(preview: Spell, compare: Spell): string {
   }
 
   return rows.join('');
+}
+
+function formatZoneSubEffect(ze: NonNullable<Extract<Spell['effects'][number], { kind: 'place_zone' }>['effects']>[number]): string {
+  if (ze.kind === 'damage') return `${ELEMENTS[ze.element].icon} ${ze.amount} ${ELEMENTS[ze.element].name} dmg`;
+  if (ze.kind === 'heal') return `💚 +${ze.amount} HP`;
+  if (ze.kind === 'shield') return `🛡️ +${ze.amount} Shield`;
+  if (ze.kind === 'push') return `💨 Push ${ze.tiles}`;
+  if (ze.kind === 'pull') return `🪝 Pull ${ze.tiles}`;
+  if (ze.kind === 'cleanse') return `✨ Cleanse ${ze.count}`;
+  if (ze.kind === 'buff') return `⚡ ${escapeHtml(buffLabel(ze.stat, ze.amount))} (${ze.duration}t)`;
+  return `🎯 ${formatStatusEffectText(ze.status, ze.value, ze.element)} (${ze.duration}t)`;
+}
+
+function buildDofusSpellTooltip(
+  s: Spell,
+  rank: number,
+  hotkey: string,
+  caster: CombatUnit,
+  iconSvg: string,
+  accent: string,
+): string {
+  const maxR = s.maxRange + (s.maxRange > 1 && s.rangeModifiable !== false ? caster.rangeBonus : 0);
+  const rangeStr = s.minRange === s.maxRange ? `${s.maxRange}` : `${s.minRange} - ${maxR}`;
+  const modLabel = s.maxRange > 1 && s.rangeModifiable !== false ? ' (modifiable)' : '';
+  const typeLabel = s.rangeType !== 'any' ? ` • ${s.rangeType}` : '';
+  const losLabel = s.requiresLoS ? '<span class="dc-los ok">👁</span>' : '<span class="dc-los no">No LoS</span>';
+  const critChance = getEffectiveCritChance(caster);
+  const critMult = getEffectiveCritMult(caster) + (s.critBonusMult ?? 0);
+  const hasGuarCrit = Boolean(s.guaranteedCritIf && s.guaranteedCritIf.length > 0);
+  const critExtra = hasGuarCrit ? ' <span class="crit-inline">(auto*)</span>' : '';
+
+  const effRows: string[] = [];
+  for (const e of s.effects) {
+    if (e.kind === 'damage') {
+      const meta = ELEMENTS[e.element];
+      const critDmg = Math.round(e.amount * critMult);
+      const tauntNote = e.bonusDmgIfTaunted ? ` <span class="dc-dim">(+${e.bonusDmgIfTaunted} vs Taunt)</span>` : '';
+      effRows.push(`<div class="dc-eff-row">${meta.icon} <strong>${e.amount}</strong> ${meta.name} dmg${tauntNote} <span class="crit-inline">(Crit ${critDmg})</span></div>`);
+    } else if (e.kind === 'heal') {
+      const ico = e.element ? ELEMENTS[e.element].icon : '💚';
+      effRows.push(`<div class="dc-eff-row">${ico} <strong>+${e.amount}</strong> HP <span class="dc-dim">(${e.target})</span></div>`);
+    } else if (e.kind === 'shield') {
+      const perCh = e.bonusPerCharge ? ` +${e.bonusPerCharge}/Charge` : '';
+      const perMiss = e.bonusPerMissingHpPct ? ` (up to +${e.bonusPerMissingHpPct} low HP)` : '';
+      effRows.push(`<div class="dc-eff-row">🛡️ <strong>+${e.amount}</strong> Shield${perCh}${perMiss} <span class="dc-dim">(${e.target})</span></div>`);
+    } else if (e.kind === 'activate_aura') {
+      const label =
+        e.auraKind === 'protection'
+          ? `Protection: allies taken -${e.value}% dmg`
+          : e.auraKind === 'dread'
+            ? `Dread: foes dealt -${e.value}% dmg`
+            : `Sanctuary: allies +${e.value} HP/turn`;
+      effRows.push(`<div class="dc-eff-row">✨ <strong>${label}</strong> (r${e.radius}, ${e.duration}t)</div>`);
+    } else if (e.kind === 'cleanse') {
+      effRows.push(`<div class="dc-eff-row">✨ Cleanse <strong>${e.count}</strong> <span class="dc-dim">(${e.target})</span></div>`);
+    } else if (e.kind === 'push') {
+      effRows.push(`<div class="dc-eff-row">💨 Push <strong>${e.tiles}</strong> tile(s)${e.pushFromCenter ? ' outward' : ''}</div>`);
+    } else if (e.kind === 'self_push') {
+      effRows.push(`<div class="dc-eff-row">↩️ Push self back <strong>${e.tiles}</strong> tile(s)</div>`);
+    } else if (e.kind === 'pull') {
+      effRows.push(`<div class="dc-eff-row">🪝 Pull <strong>${e.tiles}</strong> tile(s)${e.pullToCenter ? ' to center' : ''}</div>`);
+    } else if (e.kind === 'charge') {
+      const meta = ELEMENTS[e.element];
+      const critDmg = Math.round(e.damageAmount * critMult);
+      effRows.push(`<div class="dc-eff-row">${meta.icon} Charge <strong>${e.damageAmount}</strong> ${meta.name} dmg <span class="crit-inline">(Crit ${critDmg})</span>${e.shieldAmount ? ` +${e.shieldAmount}🛡` : ''}</div>`);
+    } else if (e.kind === 'swap') {
+      effRows.push(`<div class="dc-eff-row">🔄 Swap positions <span class="dc-dim">(${e.target})</span></div>`);
+    } else if (e.kind === 'jump_behind') {
+      effRows.push(`<div class="dc-eff-row">🤼 Jump behind${e.grappleDuration ? ` &amp; Grapple (${e.grappleDuration}t)` : ''}</div>`);
+    } else if (e.kind === 'teleport') {
+      effRows.push(`<div class="dc-eff-row">🦘 Teleport to empty cell</div>`);
+    } else if (e.kind === 'invisibility') {
+      effRows.push(`<div class="dc-eff-row">👻 Invisibility <strong>${e.duration}t</strong></div>`);
+    } else if (e.kind === 'carry') {
+      effRows.push(`<div class="dc-eff-row">🤲 Carry adjacent unit</div>`);
+    } else if (e.kind === 'throw') {
+      effRows.push(`<div class="dc-eff-row">🚀 Throw carried unit (rng ${e.range})</div>`);
+    } else if (e.kind === 'arcane_charge') {
+      const lbl = e.fillToMax ? 'Fill to 5' : e.perTwoTargets ? '+1/2 targets' : `+${e.delta}`;
+      effRows.push(`<div class="dc-eff-row">✨ Arcane Charge <strong>${lbl}</strong></div>`);
+    } else if (e.kind === 'summon') {
+      effRows.push(`<div class="dc-eff-row">🤖 Summon ${escapeHtml(e.name)} (${e.maxHp} HP)</div>`);
+    } else if (e.kind === 'buff') {
+      effRows.push(`<div class="dc-eff-row">${e.amount < 0 ? '🔻' : '⚡'} <strong>${escapeHtml(buffLabel(e.stat, e.amount))}</strong> - ${e.duration}t <span class="dc-dim">(${e.target})</span></div>`);
+    } else if (e.kind === 'status') {
+      effRows.push(`<div class="dc-eff-row">🎯 ${formatStatusEffectText(e.status, e.value, e.element)} - ${e.duration}t</div>`);
+    } else if (e.kind === 'place_zone') {
+      const ico = e.zoneKind === 'trap' ? '🪤' : e.zoneKind === 'puddle' ? '🧪' : '💠';
+      effRows.push(`<div class="dc-eff-row">${ico} ${escapeHtml(e.name)} (${e.duration}t)</div>`);
+      if (e.allyEffects?.length) effRows.push(`<div class="dc-eff-row sub">↳ Allies: ${e.allyEffects.map(formatZoneSubEffect).join(', ')}</div>`);
+      if (e.enemyEffects?.length) effRows.push(`<div class="dc-eff-row sub">↳ Foes: ${e.enemyEffects.map(formatZoneSubEffect).join(', ')}</div>`);
+      if (e.effects.length > 0) effRows.push(`<div class="dc-eff-row sub">↳ ${e.effects.map(formatZoneSubEffect).join(', ')}</div>`);
+    } else if (e.kind === 'detonate_trap') {
+      effRows.push(`<div class="dc-eff-row">💣 Detonate friendly trap</div>`);
+    } else if (e.kind === 'tick_poisons') {
+      effRows.push(`<div class="dc-eff-row">☠️ Trigger all poisons immediately</div>`);
+    } else if (e.kind === 'spread_poisons') {
+      effRows.push(`<div class="dc-eff-row">☠️ Spread poisons (${e.radius} tiles)</div>`);
+    } else if (e.kind === 'trigger_puddle') {
+      effRows.push(`<div class="dc-eff-row">🧪 Force-trigger puddle tick</div>`);
+    } else if (e.kind === 'expand_puddles') {
+      effRows.push(`<div class="dc-eff-row">🧪 Expand touched puddles +1t</div>`);
+    } else if (e.kind === 'ignite_puddles') {
+      effRows.push(`<div class="dc-eff-row">🔥 Ignite puddles (+${e.bonusDmg} dmg)</div>`);
+    } else if (e.kind === 'all_reactions') {
+      effRows.push(`<div class="dc-eff-row">⚗️ Trigger all 3 reactions</div>`);
+    } else if (e.kind === 'push_to_puddle') {
+      effRows.push(`<div class="dc-eff-row">💨 Pull foes toward nearest puddle</div>`);
+    }
+  }
+
+  const tags: string[] = [];
+  if (s.breaksInvisibility === false) tags.push('<span class="dc-tag stealth">Stealth-safe</span>');
+  if (s.chargeConsume) tags.push(`<span class="dc-tag charge">Uses up to ${s.chargeConsume} Charge</span>`);
+  if (s.selfHpCostPct) tags.push(`<span class="dc-tag" style="color:#fca5a5;border-color:#dc2626;">-${s.selfHpCostPct}% HP</span>`);
+
+  return `
+    <div class="spell-tooltip dofus-card">
+      <div class="dc-head">
+        <div class="dc-icon" style="border-color:${accent}">${iconSvg}</div>
+        <div class="dc-head-text">
+          <div class="dc-title">${escapeHtml(s.name)}</div>
+          <div class="dc-rank">Rank ${rank}</div>
+        </div>
+        <kbd class="dofus-kbd">${hotkey}</kbd>
+      </div>
+      <div class="dc-meta">
+        <div class="dc-meta-row"><span>Cost <strong>${s.apCost}</strong> <span class="dc-ap-star">★</span></span><span>AoE <strong>${formatAoELabel(s.aoe)}</strong></span></div>
+        <div class="dc-meta-row"><span>Range <strong>${rangeStr}</strong> ${losLabel}${modLabel}${typeLabel}</span></div>
+        <div class="dc-meta-row"><span>Casts/turn <strong>${s.maxCastsPerTurn}</strong></span>${s.maxCastsPerTarget ? `<span>Per target <strong>${s.maxCastsPerTarget}</strong></span>` : s.cooldown > 0 ? `<span>Cooldown <strong>${s.cooldown}t</strong></span>` : ''}</div>
+        <div class="dc-meta-row"><span>Crit <strong>${critChance}%</strong> <span class="dc-crit-bang">!</span>${critExtra}</span>${s.cooldown > 0 && s.maxCastsPerTarget ? `<span>Cooldown <strong>${s.cooldown}t</strong></span>` : ''}</div>
+      </div>
+      <div class="dc-desc">${escapeHtml(s.description)}${tags.length > 0 ? `<div class="dc-tags">${tags.join('')}</div>` : ''}</div>
+      <div class="dc-sec-label">EFFECTS</div>
+      <div class="dc-effects">${effRows.join('')}</div>
+      <div class="dc-foot">Drag to reorder in spell bar</div>
+    </div>
+  `;
 }
 
 function escapeHtml(s: string): string {

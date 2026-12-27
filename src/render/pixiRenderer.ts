@@ -229,8 +229,27 @@ export class PixiRenderer {
 
     drawScreenParticles(this.screenParticleGfx, data.particles);
     for (const ft of data.floatingTexts) {
-      const alpha = Math.max(0, Math.min(1, ft.life / Math.max(0.01, ft.maxLife)));
-      this.labels.addFloatingText(ft.x, ft.y, ft.text, ft.color, alpha);
+      if ((ft.delay ?? 0) > 0) continue;
+      const elapsed = Math.max(0, ft.maxLife - ft.life);
+      let scale = 1;
+      if (elapsed < 0.14) {
+        const peak = ft.isCrit ? 1.32 : 1.16;
+        const p = elapsed / 0.14;
+        scale = p < 0.5 ? 0.7 + (peak - 0.7) * (p / 0.5) : peak - (peak - 1) * ((p - 0.5) / 0.5);
+      }
+      const fadeDur = Math.max(0.01, ft.maxLife - ft.holdTime);
+      const alpha = elapsed <= ft.holdTime ? 1 : Math.max(0, Math.min(1, ft.life / fadeDur));
+      this.labels.addFloatingText({
+        x: ft.x,
+        y: ft.y,
+        text: ft.text,
+        color: ft.color,
+        alpha,
+        fontSize: ft.fontSize,
+        scale,
+        badgeBg: ft.badgeBg,
+        badgeBorder: ft.badgeBorder,
+      });
     }
     this.labels.endFrame();
     this.app.renderer.render(this.app.stage);
@@ -477,7 +496,7 @@ export class PixiRenderer {
     const pPos = data.hubPlayerVisual ?? data.hubPlayerPos ?? map.spawnPos;
     const pAnim = data.hubPlayerAnim ?? createDefaultAnim(1);
     const pSc = gridToScreen(pPos, iso);
-    const pSp = new Sprite(this.spriteCache.getHeroTexture('brawler', '#e67e22', '#fce5b8', pAnim.facing));
+    const pSp = new Sprite(this.spriteCache.getHeroTexture('berserker', '#dc2626', '#fecaca', pAnim.facing));
     pSp.anchor.set(0.5, 0.84);
     pSp.position.set(pSc.x, pSc.y + (pAnim.moving ? -Math.abs(Math.sin(pAnim.walkPhase * 2)) * 3 : Math.sin(data.time * 3) * 1.5));
     pSp.scale.set(unitScale);

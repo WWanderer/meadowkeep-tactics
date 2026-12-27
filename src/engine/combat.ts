@@ -42,7 +42,51 @@ export interface LockPenalty {
 }
 
 export function isHeavyLocker(unit: CombatUnit): boolean {
-  return unit.classId === 'tank' || Boolean(unit.isBoss) || Boolean(unit.heavyLocker);
+  return unit.classId === 'paladin' || Boolean(unit.isBoss) || Boolean(unit.heavyLocker);
+}
+
+export function getBerserkerPassive(unit: CombatUnit): { dmgBonusPct: number; dmgReductionPct: number } {
+  if (unit.classId !== 'berserker' || !unit.alive) {
+    return { dmgBonusPct: 0, dmgReductionPct: 0 };
+  }
+  const missingRatio = Math.max(0, Math.min(1, (1 - unit.hp / Math.max(1, unit.maxHp)) / 0.75));
+  return {
+    dmgBonusPct: Math.round(missingRatio * 45) / 100,
+    dmgReductionPct: Math.round(missingRatio * 30) / 100,
+  };
+}
+
+export function getEffectiveDamageBonusPct(unit: CombatUnit): number {
+  const buffSum = unit.buffs
+    .filter((b) => b.stat === 'dmg_pct')
+    .reduce((sum, b) => sum + b.amount / 100, 0);
+  return unit.damageBonusPct + getBerserkerPassive(unit).dmgBonusPct + buffSum;
+}
+
+export function getAuraDamageDealtMult(state: CombatState, attacker: CombatUnit): number {
+  let maxDread = 0;
+  for (const u of state.units) {
+    if (!u.alive || u.team === attacker.team) continue;
+    if (u.activeAura?.kind === 'dread' && u.activeAura.turnsLeft > 0) {
+      if (manhattan(attacker.pos, u.pos) <= u.activeAura.radius) {
+        maxDread = Math.max(maxDread, u.activeAura.value);
+      }
+    }
+  }
+  return Math.max(0.5, 1 - maxDread / 100);
+}
+
+export function getAuraDamageTakenMult(state: CombatState, target: CombatUnit): number {
+  let maxProt = 0;
+  for (const u of state.units) {
+    if (!u.alive || u.team !== target.team) continue;
+    if (u.activeAura?.kind === 'protection' && u.activeAura.turnsLeft > 0) {
+      if (manhattan(target.pos, u.pos) <= u.activeAura.radius) {
+        maxProt = Math.max(maxProt, u.activeAura.value);
+      }
+    }
+  }
+  return (1 - maxProt / 100) * (1 - getBerserkerPassive(target).dmgReductionPct);
 }
 
 export function hasStatus(unit: CombatUnit, kind: StatusKind): boolean {
@@ -65,16 +109,69 @@ export function addStatus(
 ): void {
   const existing = unit.statuses.find((s) => s.kind === kind);
   if (existing) {
-    existing.value = Math.max(existing.value, value);
+    if (kind === 'poison') {
+      existing.value += value;
+    } else {
+      existing.value = Math.max(existing.value, value);
+    }
     existing.turnsLeft = Math.max(existing.turnsLeft, duration);
     if (meta?.sourceUnitId !== undefined) existing.sourceUnitId = meta.sourceUnitId;
     if (meta?.linkedUnitId !== undefined) existing.linkedUnitId = meta.linkedUnitId;
     if (meta?.apHalved !== undefined) existing.apHalved = meta.apHalved;
     if (meta?.element !== undefined) existing.element = meta.element;
-    if (meta?.escalating !== undefined) existing.escalating = meta.escalating;
-    if (meta?.turnsActive !== undefined) existing.turnsActive = meta.turnsActive;
+    if (meta?.escalating) existing.escalating = true;
+    if (meta?.turnsActive !== undefined) {
+      existing.turnsActive = Math.max(existing.turnsActive ?? 0, meta.turnsActive);
+    }
   } else {
     unit.statuses.push({ kind, value, turnsLeft: duration, ...meta });
+  }
+}
+
+export function triggerPoisonContagionOnDeath(
+  state: CombatState,
+  deadUnit: CombatUnit,
+  events: CombatEvent[],
+  depth = 0,
+): void {
+  if (depth >= 4) return;
+  const poisons = deadUnit.statuses.filter((s) => s.kind === 'poison' && s.turnsLeft > 0 && s.value > 0);
+  if (poisons.length === 0) return;
+  deadUnit.statuses = deadUnit.statuses.filter((s) => s.kind !== 'poison');
+
+  const nearby = state.units.filter(
+    (u) => u.alive && u.team === deadUnit.team && u.id !== deadUnit.id && manhattan(deadUnit.pos, u.pos) <= 2,
+  );
+  for (const other of nearby) {
+    for (const p of poisons) {
+      if (!other.alive) break;
+      addStatus(other, 'poison', p.value, p.turnsLeft, {
+        element: p.element,
+        escalating: p.escalating,
+        turnsActive: p.turnsActive,
+      });
+      events.push({
+        type: 'status',
+        unitId: other.id,
+        label: '☣️ Contagion!',
+        color: statusColor('poison', p.element),
+        pos: { ...other.pos },
+      });
+      const effRes = p.element ? getEffectiveRes(other, p.element) : 0;
+      const dmg = effRes >= 100 ? 0 : Math.max(1, Math.round(p.value * Math.max(0, 1 - effRes / 100)));
+      const res = applyDamageToUnit(other, dmg, 'poison', events, p.element);
+      if (res.killed) {
+        clearGrappleLink(state, other);
+        releaseCarriedOnDeath(state, other);
+        cleanupOwnerSummons(state, other.id, events);
+        if (other.team === 'enemy' && other.enemyKind) {
+          state.defeatedEnemies.push(other.enemyKind);
+        }
+        triggerPoisonContagionOnDeath(state, other, events, depth + 1);
+      } else {
+        maybeTriggerBossPhase2(state, other, events);
+      }
+    }
   }
 }
 
@@ -148,6 +245,7 @@ export function buffLabel(stat: BuffStat, amount: number): string {
   if (stat === 'mp') return `${sign}${amount} MP`;
   if (stat === 'crit_chance') return `${sign}${amount}% Crit`;
   if (stat === 'crit_mult') return `${sign}${amount}% Crit Dmg`;
+  if (stat === 'dmg_pct') return `${sign}${amount}% DMG`;
   if (stat.startsWith('res_')) {
     const el = stat.slice(4) as ElementId;
     return `${sign}${amount}% ${ELEMENTS[el]?.name ?? el} Res`;
@@ -811,8 +909,10 @@ function applyZoneEffectsToUnit(
       if (res.killed && target.team === 'enemy' && target.enemyKind) {
         releaseCarriedOnDeath(state, target);
         state.defeatedEnemies.push(target.enemyKind);
+        triggerPoisonContagionOnDeath(state, target, events);
       } else if (res.killed) {
         releaseCarriedOnDeath(state, target);
+        triggerPoisonContagionOnDeath(state, target, events);
       } else {
         maybeTriggerBossPhase2(state, target, events);
       }
@@ -1073,6 +1173,24 @@ export function beginActiveUnitTurn(state: CombatState): CombatEvent[] {
     .map((z) => (z.ownerId === unit.id ? { ...z, turnsLeft: z.turnsLeft - 1 } : z))
     .filter((z) => z.turnsLeft > 0);
 
+  // Active Paladin Aura tick (Sanctuary heals nearby allies at Paladin's turn start)
+  if (unit.activeAura && unit.activeAura.turnsLeft > 0) {
+    if (unit.activeAura.kind === 'sanctuary' && unit.alive) {
+      for (const ally of state.units) {
+        if (!ally.alive || ally.team !== unit.team) continue;
+        if (manhattan(unit.pos, ally.pos) <= unit.activeAura.radius && ally.hp < ally.maxHp) {
+          const healAmt = Math.min(ally.maxHp - ally.hp, unit.activeAura.value);
+          ally.hp += healAmt;
+          events.push({ type: 'heal', unitId: ally.id, amount: healAmt, element: 'water', pos: { ...ally.pos } });
+        }
+      }
+    }
+    unit.activeAura.turnsLeft -= 1;
+    if (unit.activeAura.turnsLeft <= 0) {
+      unit.activeAura = undefined;
+    }
+  }
+
   // 3. Trigger glyphs on unit's tile
   triggerGlyphsAtTurnStart(state, unit, events);
 
@@ -1107,8 +1225,10 @@ export function beginActiveUnitTurn(state: CombatState): CombatEvent[] {
         if (res.killed && unit.team === 'enemy' && unit.enemyKind) {
           releaseCarriedOnDeath(state, unit);
           state.defeatedEnemies.push(unit.enemyKind);
+          triggerPoisonContagionOnDeath(state, unit, events);
         } else if (res.killed) {
           releaseCarriedOnDeath(state, unit);
+          triggerPoisonContagionOnDeath(state, unit, events);
         } else {
           maybeTriggerBossPhase2(state, unit, events);
         }
@@ -1506,10 +1626,14 @@ export function applyForcedMove(
       );
       const r1 = applyDamageToUnit(target, colDmg, 'collision', events);
       const r2 = applyDamageToUnit(blocker, blockerDmg, 'collision', events);
-      if (r1.killed && target.team === 'enemy' && target.enemyKind) state.defeatedEnemies.push(target.enemyKind);
-      else maybeTriggerBossPhase2(state, target, events);
-      if (r2.killed && blocker.team === 'enemy' && blocker.enemyKind) state.defeatedEnemies.push(blocker.enemyKind);
-      else maybeTriggerBossPhase2(state, blocker, events);
+      if (r1.killed && target.team === 'enemy' && target.enemyKind) {
+        state.defeatedEnemies.push(target.enemyKind);
+        triggerPoisonContagionOnDeath(state, target, events);
+      } else maybeTriggerBossPhase2(state, target, events);
+      if (r2.killed && blocker.team === 'enemy' && blocker.enemyKind) {
+        state.defeatedEnemies.push(blocker.enemyKind);
+        triggerPoisonContagionOnDeath(state, blocker, events);
+      } else maybeTriggerBossPhase2(state, blocker, events);
       if (caster.collisionVulnerable && target.alive) {
         addStatus(target, 'vulnerable', 25, 1);
         events.push({
@@ -1543,8 +1667,10 @@ export function applyForcedMove(
         caster.vulnerableExtraPct ?? 0,
       );
       const r = applyDamageToUnit(target, colDmg, 'collision', events);
-      if (r.killed && target.team === 'enemy' && target.enemyKind) state.defeatedEnemies.push(target.enemyKind);
-      else maybeTriggerBossPhase2(state, target, events);
+      if (r.killed && target.team === 'enemy' && target.enemyKind) {
+        state.defeatedEnemies.push(target.enemyKind);
+        triggerPoisonContagionOnDeath(state, target, events);
+      } else maybeTriggerBossPhase2(state, target, events);
       if (caster.collisionVulnerable && target.alive) {
         addStatus(target, 'vulnerable', 25, 1);
         events.push({
@@ -1666,7 +1792,9 @@ export function previewSpellEffect(
 
   for (const eff of spell.effects) {
     if (eff.kind === 'shield' && eff.target === 'self') {
-      ensureEntry(caster, '#5dade2').parts.push(`+${calcScaledShield(eff.amount, caster.level)}🛡`);
+      const missingRatio = Math.max(0, Math.min(1, (1 - caster.hp / Math.max(1, caster.maxHp)) / 0.75));
+      const missingBonus = eff.bonusPerMissingHpPct ? Math.round(eff.bonusPerMissingHpPct * missingRatio) : 0;
+      ensureEntry(caster, '#5dade2').parts.push(`+${calcScaledShield(eff.amount + missingBonus, caster.level)}🛡`);
       continue;
     }
     if (eff.kind === 'heal' && eff.target === 'self') {
@@ -1685,14 +1813,17 @@ export function previewSpellEffect(
         if (eff.target === 'enemy' && isAlly) continue;
         const elemPct = getEffectiveElemPct(caster, eff.element);
         const effRes = getEffectiveRes(target, eff.element);
-        const dmg = calcElementalDamage(
-          eff.amount,
+        const tauntBonus = eff.bonusDmgIfTaunted && hasStatus(target, 'taunt') ? eff.bonusDmgIfTaunted : 0;
+        const rawDmg = calcElementalDamage(
+          eff.amount + tauntBonus,
           elemPct,
           effRes,
-          caster.damageBonusPct,
+          getEffectiveDamageBonusPct(caster),
           hasStatus(target, 'vulnerable'),
           caster.vulnerableExtraPct ?? 0,
         );
+        const auraMult = getAuraDamageDealtMult(state, caster) * getAuraDamageTakenMult(state, target);
+        const dmg = effRes >= 100 ? 0 : Math.max(1, Math.round(rawDmg * auraMult));
         const entry = ensureEntry(target, ELEMENTS[eff.element].color);
         const resNote = effRes !== 0 ? ` (${effRes > 0 ? '+' : ''}${effRes}%)` : '';
         entry.parts.push(effRes >= 100 ? `IMMUNE` : `~${dmg}${resNote}`);
@@ -1731,14 +1862,16 @@ export function previewSpellEffect(
       } else if (eff.kind === 'charge') {
         if (isAlly) continue;
         const effRes = getEffectiveRes(target, eff.element);
-        const dmg = calcElementalDamage(
+        const rawDmg = calcElementalDamage(
           eff.damageAmount,
           getEffectiveElemPct(caster, eff.element),
           effRes,
-          caster.damageBonusPct,
+          getEffectiveDamageBonusPct(caster),
           hasStatus(target, 'vulnerable'),
           caster.vulnerableExtraPct ?? 0,
         );
+        const auraMult = getAuraDamageDealtMult(state, caster) * getAuraDamageTakenMult(state, target);
+        const dmg = effRes >= 100 ? 0 : Math.max(1, Math.round(rawDmg * auraMult));
         const entry = ensureEntry(target, ELEMENTS[eff.element].color);
         entry.parts.push(`Charge ~${dmg}`);
         entry.totalDmg += dmg;
@@ -1852,6 +1985,25 @@ export function castSpell(
   caster.cooldowns[spell.id] = spell.cooldown;
   caster.castsThisTurn[spell.id] = (caster.castsThisTurn[spell.id] ?? 0) + 1;
   if (!samePos(caster.pos, targetPos)) updateFacing(caster, targetPos);
+
+  // Self HP cost (bypasses shields, clamps at 1 HP, runs BEFORE effects so passive scales this cast)
+  if (spell.selfHpCostPct && spell.selfHpCostPct > 0) {
+    const rawCost = Math.max(1, Math.round((caster.maxHp * spell.selfHpCostPct) / 100));
+    const nextHp = Math.max(1, caster.hp - rawCost);
+    const actualLost = Math.max(0, caster.hp - nextHp);
+    caster.hp = nextHp;
+    if (actualLost > 0) {
+      events.push({
+        type: 'damage',
+        unitId: caster.id,
+        amount: actualLost,
+        shieldAbsorbed: 0,
+        damageType: spell.element !== 'neutral' ? spell.element : 'fire',
+        element: spell.element !== 'neutral' ? spell.element : undefined,
+        pos: { ...caster.pos },
+      });
+    }
+  }
 
   const directTarget = getUnitAt(state, targetPos);
   if (directTarget) {
@@ -1981,6 +2133,7 @@ export function castSpell(
             const res = applyDamageToUnit(carried, fallDmg, 'collision', events);
             if (res.killed && carried.enemyKind) {
               state.defeatedEnemies.push(carried.enemyKind);
+              triggerPoisonContagionOnDeath(state, carried, events);
             } else {
               maybeTriggerBossPhase2(state, carried, events);
             }
@@ -2252,11 +2405,30 @@ export function castSpell(
       continue;
     }
 
+    if (eff.kind === 'activate_aura') {
+      caster.activeAura = {
+        kind: eff.auraKind,
+        radius: eff.radius,
+        value: eff.value,
+        turnsLeft: eff.duration,
+      };
+      const auraName =
+        eff.auraKind === 'protection'
+          ? 'Protection Aura'
+          : eff.auraKind === 'dread'
+            ? 'Dread Aura'
+            : 'Sanctuary Aura';
+      events.push({ type: 'buff', unitId: caster.id, label: `${auraName} (${eff.duration}t)`, pos: { ...caster.pos } });
+      continue;
+    }
+
     if (eff.kind === 'shield' && eff.target === 'self') {
+      const missingRatio = Math.max(0, Math.min(1, (1 - caster.hp / Math.max(1, caster.maxHp)) / 0.75));
+      const missingBonus = eff.bonusPerMissingHpPct ? Math.round(eff.bonusPerMissingHpPct * missingRatio) : 0;
       const chargeBonus =
         (eff.bonusPerCharge ? eff.bonusPerCharge * (caster.arcaneCharge ?? 0) : 0) +
         (spell.chargeShieldPerStack ? spell.chargeShieldPerStack * chargesConsumed : 0);
-      const amt = calcScaledShield(eff.amount + chargeBonus, caster.level);
+      const amt = calcScaledShield(eff.amount + missingBonus + chargeBonus, caster.level);
       caster.shield += amt;
       events.push({ type: 'shield', unitId: caster.id, amount: amt, pos: { ...caster.pos } });
       continue;
@@ -2305,6 +2477,9 @@ export function castSpell(
         if (eff.bonusDmgIfCarrying && caster.carriedUnitId) {
           baseAmt += eff.bonusDmgIfCarrying;
         }
+        if (eff.bonusDmgIfTaunted && hasStatus(target, 'taunt')) {
+          baseAmt += eff.bonusDmgIfTaunted;
+        }
         if (eff.bonusDmgBelowHpPct && target.hp / Math.max(1, target.maxHp) < eff.bonusDmgBelowHpPct.pct) {
           baseAmt = Math.round(baseAmt * (1 + eff.bonusDmgBelowHpPct.bonusPct / 100));
         }
@@ -2317,16 +2492,16 @@ export function castSpell(
         if (critInfo.consumedMark) {
           target.statuses = target.statuses.filter((s) => s.kind !== 'marked');
         }
-        const dmg = Math.round(
-          calcElementalDamage(
-            baseAmt,
-            elemPct,
-            effRes,
-            caster.damageBonusPct,
-            hasStatus(target, 'vulnerable'),
-            caster.vulnerableExtraPct ?? 0,
-          ) * critInfo.mult,
+        const rawDmg = calcElementalDamage(
+          baseAmt,
+          elemPct,
+          effRes,
+          getEffectiveDamageBonusPct(caster),
+          hasStatus(target, 'vulnerable'),
+          caster.vulnerableExtraPct ?? 0,
         );
+        const auraMult = getAuraDamageDealtMult(state, caster) * getAuraDamageTakenMult(state, target);
+        const dmg = effRes >= 100 ? 0 : Math.max(1, Math.round(rawDmg * critInfo.mult * auraMult));
         const res = applyDamageToUnit(target, dmg, eff.element, events, eff.element, critInfo.isCrit);
         const totalLifesteal =
           caster.lifestealPct +
@@ -2344,6 +2519,7 @@ export function castSpell(
           if (target.team === 'enemy' && target.enemyKind) {
             state.defeatedEnemies.push(target.enemyKind);
           }
+          triggerPoisonContagionOnDeath(state, target, events);
           if (caster.apOnKill > 0) {
             caster.ap += caster.apOnKill;
             events.push({ type: 'buff', unitId: caster.id, label: `+${caster.apOnKill} AP`, pos: { ...caster.pos } });
@@ -2367,7 +2543,16 @@ export function castSpell(
           if (s.kind !== 'poison' || !target.alive) continue;
           const effRes = s.element ? getEffectiveRes(target, s.element) : 0;
           const dmg = effRes >= 100 ? 0 : Math.max(1, Math.round(s.value * Math.max(0, 1 - effRes / 100)));
-          applyDamageToUnit(target, dmg, 'poison', events, s.element);
+          const res = applyDamageToUnit(target, dmg, 'poison', events, s.element);
+          if (res.killed) {
+            clearGrappleLink(state, target);
+            releaseCarriedOnDeath(state, target);
+            cleanupOwnerSummons(state, target.id, events);
+            if (target.team === 'enemy' && target.enemyKind) {
+              state.defeatedEnemies.push(target.enemyKind);
+            }
+            triggerPoisonContagionOnDeath(state, target, events);
+          }
           if (eff.consumeTurn !== false) s.turnsLeft -= 1;
         }
         target.statuses = target.statuses.filter((s) => s.kind !== 'poison' || s.turnsLeft > 0);
@@ -2402,14 +2587,16 @@ export function castSpell(
         }
         if (target.alive && caster.alive) {
           const effRes = getEffectiveRes(target, eff.element);
-          const dmg = calcElementalDamage(
+          const rawDmg = calcElementalDamage(
             eff.damageAmount,
             getEffectiveElemPct(caster, eff.element),
             effRes,
-            caster.damageBonusPct,
+            getEffectiveDamageBonusPct(caster),
             hasStatus(target, 'vulnerable'),
             caster.vulnerableExtraPct ?? 0,
           );
+          const auraMult = getAuraDamageDealtMult(state, caster) * getAuraDamageTakenMult(state, target);
+          const dmg = effRes >= 100 ? 0 : Math.max(1, Math.round(rawDmg * auraMult));
           const res = applyDamageToUnit(target, dmg, eff.element, events, eff.element);
           if (res.killed) {
             clearGrappleLink(state, target);
@@ -2417,6 +2604,7 @@ export function castSpell(
             if (target.team === 'enemy' && target.enemyKind) {
               state.defeatedEnemies.push(target.enemyKind);
             }
+            triggerPoisonContagionOnDeath(state, target, events);
           } else {
             maybeTriggerBossPhase2(state, target, events);
           }

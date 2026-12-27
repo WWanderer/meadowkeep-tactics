@@ -156,7 +156,7 @@ export function drawArticulatedHero(
         ? '#f3a6c8'
         : classId === 'archer'
           ? '#1e8449'
-          : classId === 'tank'
+          : classId === 'paladin'
             ? '#1a5276'
             : '#a93226';
     const capeShade =
@@ -164,7 +164,7 @@ export function drawArticulatedHero(
         ? '#d982a9'
         : classId === 'archer'
           ? '#145a32'
-          : classId === 'tank'
+          : classId === 'paladin'
             ? '#154360'
             : '#7b241c';
     ctx.fillStyle = capeBase;
@@ -237,12 +237,12 @@ export function drawArticulatedHero(
     ctx.fill();
 
     // Class torso trim
-    if (classId === 'tank') {
+    if (classId === 'paladin') {
       // Cobalt/gold tabard cross
       ctx.fillStyle = '#d4ac0d';
       ctx.fillRect(-1.8, -26 + bob + hunch, 3.6, 17);
       ctx.fillRect(-7, -21 + bob + hunch, 14, 3);
-    } else if (classId === 'brawler') {
+    } else if (classId === 'berserker') {
       // Crossed chest strap
       ctx.strokeStyle = '#5c3a21';
       ctx.lineWidth = 2.6;
@@ -425,7 +425,7 @@ export function drawArticulatedHero(
   }
 
   // Class sculpted hair, headwear & detailed weapons
-  if (classId === 'brawler') {
+  if (classId === 'berserker') {
     // Spiky auburn hair
     if (!flashing) {
       ctx.fillStyle = '#7e3b1b';
@@ -592,7 +592,7 @@ export function drawArticulatedHero(
     ctx.arc(4, -24, 2.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
-  } else if (classId === 'tank') {
+  } else if (classId === 'paladin') {
     // Visored steel helm + crimson plume
     ctx.fillStyle = '#6c7a89';
     ctx.beginPath();
