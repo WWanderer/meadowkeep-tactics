@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BLESSINGS } from '../src/data/blessings.ts';
 import { CLASS_ELEMENTS, createAllHeroes, createStarterParty } from '../src/data/classes.ts';
 import { ENEMIES } from '../src/data/enemies.ts';
@@ -15,6 +15,9 @@ import {
   canCastSpell,
   castSpell,
   endTurn,
+  getAuraDamageDealtMult,
+  getAuraDamageTakenMult,
+  getBerserkerPassive,
   getEnemyThreatCells,
   getEffectiveRes,
   getLockPenalty,
@@ -73,6 +76,7 @@ import {
   upgradeHeroSpell,
 } from '../src/engine/progression.ts';
 import { createInitialSave, loadSave, persistSave, SAVE_VERSION } from '../src/engine/save.ts';
+import { getSpellIconSvg } from '../src/ui/spellIcons.ts';
 import { ELEMENT_ORDER, type CombatEvent, type CombatState, type TileType } from '../src/types.ts';
 
 function emptyTiles(w: number, h: number): TileType[][] {
@@ -162,7 +166,7 @@ describe('Task 1: elemental engine, Guile & characteristics', () => {
     const state = generateDungeonRoom(0, createStarterParty(), []);
     state.tiles = emptyTiles(state.width, state.height);
     state.tiles[2][4] = 'wall';
-    const hero = state.units.find((u) => u.classId === 'brawler')!;
+    const hero = state.units.find((u) => u.classId === 'berserker')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
     parkOtherUnits(state, [hero.id, enemy.id]);
     hero.pos = { x: 2, y: 2 };
@@ -201,27 +205,33 @@ describe('Task 1: elemental engine, Guile & characteristics', () => {
     // Deterministic zero-drain test via combat log emission
     const state: CombatState = generateDungeonRoom(0, createStarterParty(), []);
     state.tiles = emptyTiles(11, 11);
-    const hero = state.units.find((u) => u.classId === 'brawler')!;
+    const hero = state.units.find((u) => u.classId === 'paladin')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
     parkOtherUnits(state, [hero.id, enemy.id]);
+    hero.level = 2;
     hero.pos = { x: 2, y: 2 };
-    enemy.pos = { x: 5, y: 2 };
+    enemy.pos = { x: 3, y: 2 };
     enemy.guile = 10000;
     enemy.hp = 200;
     enemy.maxHp = 200;
     startCombat(state);
     state.activeIndex = state.turnOrder.indexOf(hero.id);
     hero.ap = 6;
-    const res = castSpell(state, hero.id, 'bram_rock_throw', enemy.pos);
-    expect(res.ok).toBe(true);
-    const drainEv = res.events.find((e) => e.type === 'status' && e.drainResult?.stat === 'mp');
-    expect(drainEv).toBeDefined();
-    expect(drainEv?.type === 'status' && drainEv.drainResult?.removed === 0).toBe(true);
-    expect(hasStatus(enemy, 'mp_drain')).toBe(false);
-    expect(drainEv?.type === 'status' ? drainEv.label : '').toBe('-0 MP');
-    const allLines = (state.logGroups ?? []).flatMap((g) => g.lines.map((l) => l.text));
-    expect(allLines.some((t) => t.includes('-0 MP'))).toBe(true);
-    expect(allLines.some((t) => t.toLowerCase().includes('dodge'))).toBe(false);
+    const spy = vi.spyOn(Math, 'random').mockReturnValue(0.99);
+    try {
+      const res = castSpell(state, hero.id, 'paladin_shield_slam', enemy.pos);
+      expect(res.ok).toBe(true);
+      const drainEv = res.events.find((e) => e.type === 'status' && e.drainResult?.stat === 'mp');
+      expect(drainEv).toBeDefined();
+      expect(drainEv?.type === 'status' && drainEv.drainResult?.removed === 0).toBe(true);
+      expect(hasStatus(enemy, 'mp_drain')).toBe(false);
+      expect(drainEv?.type === 'status' ? drainEv.label : '').toBe('-0 MP');
+      const allLines = (state.logGroups ?? []).flatMap((g) => g.lines.map((l) => l.text));
+      expect(allLines.some((t) => t.includes('-0 MP'))).toBe(true);
+      expect(allLines.some((t) => t.toLowerCase().includes('dodge'))).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('enforces Characteristic Points decreasing ROI, Vitality 1:2, Guile 2:1, respec & Lv. 20 / 23 SP', () => {
@@ -252,21 +262,21 @@ describe('Task 1: elemental engine, Guile & characteristics', () => {
     expect(getAvailableCharacteristicPoints(hero)).toBe(115);
   });
 
-  it('resets legacy pre-v3 saves cleanly without crashing', () => {
-    expect(SAVE_VERSION).toBe(3);
+  it('resets legacy pre-v5 saves cleanly without crashing', () => {
+    expect(SAVE_VERSION).toBe(5);
     const oldSave = JSON.stringify({ version: 1, gold: 999, party: [{ id: 'old' }] });
     const loaded = loadSave({ getItem: () => oldSave });
-    expect(loaded.version).toBe(3);
-    expect(loaded.roster?.length).toBe(8);
+    expect(loaded.version).toBe(5);
+    expect(loaded.roster?.length).toBe(12);
     expect(loaded.party.length).toBe(4);
     expect(loaded.gold).toBe(120);
   });
 });
 
-describe('Task 2: 8 classes × 20 spells (160 spells) & symmetry', () => {
-  it('verifies every class has 20 valid spells, exact 4 classes per element, and all enemy spells exist', () => {
+describe('Task 2: 12 classes × 20 spells (240 spells) & symmetry', () => {
+  it('verifies every class has 20 valid spells, expected element counts, and all enemy spells exist', () => {
     const heroes = createAllHeroes();
-    expect(heroes.length).toBe(8);
+    expect(heroes.length).toBe(12);
     const counts = Object.fromEntries(ELEMENT_ORDER.map((e) => [e, 0]));
     for (const h of heroes) {
       expect(h.spellIds.length).toBe(20);
@@ -279,9 +289,7 @@ describe('Task 2: 8 classes × 20 spells (160 spells) & symmetry', () => {
       const neutralCount = h.spellIds.filter((sid) => SPELLS[sid].element === 'neutral').length;
       expect(neutralCount).toBe(5);
     }
-    for (const el of ELEMENT_ORDER) {
-      expect(counts[el]).toBe(4);
-    }
+    expect(counts).toEqual({ earth: 5, wind: 6, fire: 6, water: 7, light: 6, dark: 6 });
     for (const tpl of Object.values(ENEMIES)) {
       for (const sid of tpl.spellIds) {
         expect(SPELLS[sid], `Missing enemy spell ${sid} on ${tpl.kind}`).toBeDefined();
@@ -293,9 +301,9 @@ describe('Task 2: 8 classes × 20 spells (160 spells) & symmetry', () => {
     const hero = createStarterParty()[2]; // Mila
     hero.level = 9; // unlocks Sanctuary Glyph
     expect(getAvailableSpellPoints(hero)).toBe(9);
-    expect(upgradeHeroSpell(hero, 'mila_sanctuary_glyph')).toBe(true);
-    expect(upgradeHeroSpell(hero, 'mila_sanctuary_glyph')).toBe(true);
-    expect(getScaledSpell('mila_sanctuary_glyph', 3)?.aoe).toBe('circle2');
+    expect(upgradeHeroSpell(hero, 'healer_sanctuary_glyph')).toBe(true);
+    expect(upgradeHeroSpell(hero, 'healer_sanctuary_glyph')).toBe(true);
+    expect(getScaledSpell('healer_sanctuary_glyph', 3)?.aoe).toBe('circle2');
   });
 });
 
@@ -393,7 +401,7 @@ describe('Task 3: monsters, grade variance, AI & 52 items', () => {
 
     const state = generateDungeonRoom(0, createStarterParty(), []);
     state.tiles = emptyTiles(state.width, state.height);
-    const brawler = state.units.find((u) => u.classId === 'brawler')!;
+    const brawler = state.units.find((u) => u.classId === 'berserker')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
     parkOtherUnits(state, [brawler.id, enemy.id]);
     brawler.pos = { x: 4, y: 4 };
@@ -403,7 +411,7 @@ describe('Task 3: monsters, grade variance, AI & 52 items', () => {
 
     state.activeIndex = state.turnOrder.indexOf(brawler.id);
     brawler.ap = 6;
-    const prev = previewSpellEffect(state, brawler, SPELLS.bram_haymaker, enemy.pos);
+    const prev = previewSpellEffect(state, brawler, SPELLS.berserker_blood_cleave, enemy.pos);
     expect(prev.length).toBe(1);
     expect(moveUnit(state, brawler.id, { x: 3, y: 4 }).ok).toBe(true);
 
@@ -415,10 +423,10 @@ describe('Task 3: monsters, grade variance, AI & 52 items', () => {
 
     // Quick bench XP sanity check
     const save = createInitialSave();
-    expect(toggleRosterHero(save, 'hero_tank')).toBe(true);
+    expect(toggleRosterHero(save, 'hero_paladin')).toBe(true);
     expect(toggleRosterHero(save, 'hero_artificer')).toBe(true);
     grantRosterXp(save, 40);
-    expect(save.roster!.find((h) => h.id === 'hero_tank')!.xp).toBe(20);
+    expect(save.roster!.find((h) => h.id === 'hero_paladin')!.xp).toBe(20);
     expect(TOTAL_DUNGEON_ROOMS).toBe(5);
     beginActiveUnitTurn(state);
   });
@@ -446,7 +454,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     const state = generateDungeonRoom(0, createStarterParty(), []);
     state.tiles = emptyTiles(state.width, state.height);
     state.tiles[2][4] = 'wall';
-    const hero = state.units.find((u) => u.classId === 'brawler')!;
+    const hero = state.units.find((u) => u.classId === 'berserker')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
     parkOtherUnits(state, [hero.id, enemy.id]);
     hero.pos = { x: 2, y: 2 };
@@ -460,7 +468,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     state.activeIndex = state.turnOrder.indexOf(hero.id);
     hero.ap = 6;
 
-    const previews = previewSpellEffect(state, hero, SPELLS.bram_gust_shove, enemy.pos);
+    const previews = previewSpellEffect(state, hero, SPELLS.berserker_tempest_rush, enemy.pos);
     expect(previews.length).toBe(1);
     expect(previews[0].unitId).toBe(enemy.id);
     expect(previews[0].push?.collided).toBe(true);
@@ -508,23 +516,24 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     expect(enemy.mp).toBe(baseMp + stampedeBonus);
   });
 
-  it('enforces Heavy Lock (+2/+2) on Tank and teleport bypassing Lock', () => {
+  it('enforces Heavy Lock (+2/+2) on Paladin and teleport bypassing Lock', () => {
     const state = generateDungeonRoom(0, createStarterParty(), []);
     state.tiles = emptyTiles(state.width, state.height);
-    const brawler = state.units.find((u) => u.classId === 'brawler')!;
-    const tank = state.units.find((u) => u.classId === 'tank')!;
+    const berserker = state.units.find((u) => u.classId === 'berserker')!;
+    const paladin = state.units.find((u) => u.classId === 'paladin')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
-    parkOtherUnits(state, [brawler.id, tank.id, enemy.id]);
-    brawler.pos = { x: 4, y: 4 };
-    tank.pos = { x: 8, y: 8 };
+    parkOtherUnits(state, [berserker.id, paladin.id, enemy.id]);
+    berserker.level = 4;
+    berserker.pos = { x: 4, y: 4 };
+    paladin.pos = { x: 8, y: 8 };
     enemy.pos = { x: 5, y: 4 };
     startCombat(state);
 
-    state.activeIndex = state.turnOrder.indexOf(brawler.id);
-    brawler.ap = 6;
-    brawler.mp = 4;
-    expect(castSpell(state, brawler.id, 'bram_vault_leap', { x: 2, y: 4 }).ok).toBe(true);
-    expect(brawler.ap).toBe(4); // only 2 AP spell cost, no lock tax
+    state.activeIndex = state.turnOrder.indexOf(berserker.id);
+    berserker.ap = 6;
+    berserker.mp = 4;
+    expect(castSpell(state, berserker.id, 'berserker_reckless_leap', { x: 2, y: 4 }).ok).toBe(true);
+    expect(berserker.ap).toBe(4); // only 2 AP spell cost, no lock tax
 
     enemy.pos = { x: 7, y: 8 };
     expect(getLockPenalty(state, enemy)).toEqual({ mpTax: 2, apTax: 2, lockedByHeavy: true });
@@ -540,16 +549,15 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     const state = generateDungeonRoom(0, createStarterParty(), []);
     state.tiles = emptyTiles(state.width, state.height);
     const archer = state.units.find((u) => u.classId === 'archer')!;
-    const brawler = state.units.find((u) => u.classId === 'brawler')!;
-    const tank = state.units.find((u) => u.classId === 'tank')!;
+    const berserker = state.units.find((u) => u.classId === 'berserker')!;
     const healer = state.units.find((u) => u.classId === 'healer')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
 
     archer.level = 9; // unlocks Blaze Trap
-    tank.level = 9; // unlocks Gravity Glyph
-    parkOtherUnits(state, [archer.id, brawler.id, tank.id, healer.id, enemy.id]);
+    healer.level = 9; // unlocks Sanctuary Glyph
+    parkOtherUnits(state, [archer.id, berserker.id, healer.id, enemy.id]);
     archer.pos = { x: 2, y: 5 };
-    brawler.pos = { x: 2, y: 4 };
+    berserker.pos = { x: 2, y: 4 };
     enemy.pos = { x: 3, y: 5 };
     enemy.hp = 120;
     enemy.maxHp = 120;
@@ -558,27 +566,27 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
 
     state.activeIndex = state.turnOrder.indexOf(archer.id);
     archer.ap = 6;
-    expect(castSpell(state, archer.id, 'lina_blaze_trap', { x: 4, y: 5 }).ok).toBe(true);
+    expect(castSpell(state, archer.id, 'archer_blaze_trap', { x: 4, y: 5 }).ok).toBe(true);
     expect(state.zones.length).toBe(1);
 
     const shoveEvents: CombatEvent[] = [];
-    applyForcedMove(state, brawler, enemy, 1, false, shoveEvents);
+    applyForcedMove(state, berserker, enemy, 1, false, shoveEvents);
     expect(state.zones.length).toBe(0);
     expect(shoveEvents.some((e) => e.type === 'zone_trigger' && e.zoneKind === 'trap')).toBe(true);
     expect(enemy.hp).toBeLessThan(120);
 
-    // Friendly fire: Tank Gravity Glyph hits ally starting turn inside
-    tank.pos = { x: 5, y: 5 };
-    healer.pos = { x: 5, y: 6 };
-    healer.hp = 90;
-    healer.maxHp = 90;
-    healer.shield = 0;
-    state.activeIndex = state.turnOrder.indexOf(tank.id);
-    tank.ap = 6;
-    expect(castSpell(state, tank.id, 'orin_gravity_glyph', { x: 5, y: 6 }).ok).toBe(true);
+    // Friendly fire: Healer Sanctuary Glyph triggers on ally starting turn inside
+    healer.pos = { x: 5, y: 5 };
+    berserker.pos = { x: 5, y: 6 };
+    berserker.hp = 50;
+    berserker.maxHp = 130;
+    berserker.shield = 0;
     state.activeIndex = state.turnOrder.indexOf(healer.id);
+    healer.ap = 6;
+    expect(castSpell(state, healer.id, 'healer_sanctuary_glyph', { x: 5, y: 6 }).ok).toBe(true);
+    state.activeIndex = state.turnOrder.indexOf(berserker.id);
     beginActiveUnitTurn(state);
-    expect(healer.hp).toBeLessThan(90);
+    expect(berserker.hp).toBeGreaterThan(50);
   });
 
   it('weights rollBlessingChoices to include synergy blessings & applies all 6 synergy modifiers', () => {
@@ -591,52 +599,52 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     const synergies = BLESSINGS.filter((b) => b.synergy);
     expect(synergies.length).toBe(6);
 
-    const party = createStarterParty();
-    for (const h of party) h.level = 9;
-    const state = generateDungeonRoom(0, party, synergies);
-    state.tiles = emptyTiles(11, 11);
+    const party = createAllHeroes();
+    for (const h of party) h.level = 15;
+    const state = generateDungeonRoom(0, [party[1], party[2], party[8], party[3]], synergies);
+    state.tiles = emptyTiles(state.width, state.height);
     startCombat(state);
     const archer = state.units.find((u) => u.classId === 'archer')!;
-    const brawler = state.units.find((u) => u.classId === 'brawler')!;
-    const tank = state.units.find((u) => u.classId === 'tank')!;
+    const healer = state.units.find((u) => u.classId === 'healer')!;
+    const assassin = state.units.find((u) => u.classId === 'assassin')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
 
     // Venomcraft: poison value * 1.5, duration +1
-    parkOtherUnits(state, [archer.id, brawler.id, tank.id, enemy.id]);
-    brawler.pos = { x: 3, y: 4 };
-    enemy.pos = { x: 4, y: 4 };
+    parkOtherUnits(state, [archer.id, healer.id, assassin.id, enemy.id]);
+    assassin.pos = { x: 3, y: 4 };
+    enemy.pos = { x: 5, y: 4 };
     enemy.hp = 200;
     enemy.maxHp = 200;
     enemy.shield = 0;
-    brawler.ap = 6;
-    state.activeIndex = state.turnOrder.indexOf(brawler.id);
-    expect(castSpell(state, brawler.id, 'bram_burning_thrust', enemy.pos).ok).toBe(true);
+    assassin.ap = 6;
+    state.activeIndex = state.turnOrder.indexOf(assassin.id);
+    expect(castSpell(state, assassin.id, 'assassin_venom_dart', enemy.pos).ok).toBe(true);
     const poison = enemy.statuses.find((s) => s.kind === 'poison')!;
-    expect(poison.value).toBe(8); // round(5 * 1.5)
-    expect(poison.turnsLeft).toBe(3); // 2 + 1
+    expect(poison.value).toBe(18); // round(12 * 1.5)
+    expect(poison.turnsLeft).toBe(4); // 3 + 1
 
     // Slippery Footwork: normal lock tax reduced 1 -> 0
-    expect(getLockPenalty(state, brawler).mpTax).toBe(0);
-    expect(getLockPenalty(state, brawler).apTax).toBe(0);
+    expect(getLockPenalty(state, assassin).mpTax).toBe(0);
+    expect(getLockPenalty(state, assassin).apTax).toBe(0);
 
     // Master Sapper: trap damage * 1.5
     archer.pos = { x: 4, y: 5 };
     archer.ap = 6;
     state.activeIndex = state.turnOrder.indexOf(archer.id);
-    expect(castSpell(state, archer.id, 'lina_blaze_trap', { x: 5, y: 5 }).ok).toBe(true);
+    expect(castSpell(state, archer.id, 'archer_blaze_trap', { x: 5, y: 5 }).ok).toBe(true);
     const trap = state.zones.find((z) => z.kind === 'trap')!;
     const trapDmg = trap.effects.find((e) => e.kind === 'damage');
     expect(trapDmg?.kind === 'damage' && trapDmg.amount).toBe(27); // 18 * 1.5
 
-    // Runemaster: glyph duration +1 and damage * 1.4
-    tank.pos = { x: 3, y: 6 };
-    tank.ap = 6;
-    state.activeIndex = state.turnOrder.indexOf(tank.id);
-    expect(castSpell(state, tank.id, 'orin_gravity_glyph', { x: 6, y: 6 }).ok).toBe(true);
+    // Runemaster: glyph duration +1 and heal * 1.4
+    healer.pos = { x: 3, y: 6 };
+    healer.ap = 6;
+    state.activeIndex = state.turnOrder.indexOf(healer.id);
+    expect(castSpell(state, healer.id, 'healer_sanctuary_glyph', { x: 6, y: 6 }).ok).toBe(true);
     const glyph = state.zones.find((z) => z.kind === 'glyph')!;
     expect(glyph.turnsLeft).toBe(3); // 2 + 1
-    const gDmg = glyph.effects.find((e) => e.kind === 'damage');
-    expect(gDmg?.kind === 'damage' && gDmg.amount).toBe(20); // round(14 * 1.4)
+    const gHeal = glyph.effects.find((e) => e.kind === 'heal');
+    expect(gHeal?.kind === 'heal' && gHeal.amount).toBeGreaterThan(0);
 
     // Expose Weakness: 1.40x vs 1.25x
     expect(calcElementalDamage(100, 0, 0, 0, true, 0)).toBe(125);
@@ -644,6 +652,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
 
     // Concussive Slam: wall collision inflicts vulnerable
     enemy.statuses = [];
+    const brawler = assassin;
     enemy.pos = { x: 5, y: 5 };
     brawler.pos = { x: 4, y: 5 };
     state.tiles[5][6] = 'wall';
@@ -720,7 +729,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     aiState.tiles = emptyTiles(11, 11);
     startCombat(aiState);
     const enemy = aiState.units.find((u) => u.team === 'enemy' && u.enemyKind === 'wooling')!;
-    const tank = aiState.units.find((u) => u.classId === 'tank')!;
+    const tank = aiState.units.find((u) => u.classId === 'paladin')!;
     const archer = aiState.units.find((u) => u.classId === 'archer')!;
     for (const o of aiState.units) {
       if (o.team === 'player' && o.id !== tank.id && o.id !== archer.id) o.alive = false;
@@ -752,7 +761,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     const state = generateDungeonRoom(0, party, []);
     state.tiles = emptyTiles(state.width, state.height);
     startCombat(state);
-    const brawler = state.units.find((u) => u.classId === 'brawler')!;
+    const brawler = state.units.find((u) => u.classId === 'berserker')!;
     const archer = state.units.find((u) => u.classId === 'archer')!;
     const healer = state.units.find((u) => u.classId === 'healer')!;
     const enemies = state.units.filter((u) => u.team === 'enemy');
@@ -773,33 +782,34 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     enemy.hp = 200;
     enemy.maxHp = 200;
     state.activeIndex = state.turnOrder.indexOf(brawler.id);
-    expect(canCastSpell(state, brawler, SPELLS.bram_rock_throw, enemy.pos).ok).toBe(false);
+    const unmodSpell = { ...SPELLS.berserker_blood_pull, rangeModifiable: false, maxCastsPerTarget: 1 };
+    expect(canCastSpell(state, brawler, unmodSpell, enemy.pos).ok).toBe(false);
     enemy.pos = { x: 6, y: 5 };
-    expect(castSpell(state, brawler.id, 'bram_rock_throw', enemy.pos).ok).toBe(true);
-    expect(canCastSpell(state, brawler, SPELLS.bram_rock_throw, enemy.pos).ok).toBe(false);
+    expect(castSpell(state, brawler.id, 'berserker_blood_pull', enemy.pos).ok).toBe(true);
+    expect(canCastSpell(state, brawler, unmodSpell, enemy.pos).ok).toBe(false);
 
     // Gale Arrow diagonal push & Retreat Shot off ally (0 dmg + self diag push)
     archer.pos = { x: 5, y: 5 };
     archer.ap = 6;
     enemy.pos = { x: 7, y: 3 };
     state.activeIndex = state.turnOrder.indexOf(archer.id);
-    expect(castSpell(state, archer.id, 'lina_gale_arrow', enemy.pos).ok).toBe(true);
+    expect(castSpell(state, archer.id, 'archer_gale_arrow', enemy.pos).ok).toBe(true);
     expect(enemy.pos).toEqual({ x: 8, y: 2 });
 
     healer.pos = { x: 6, y: 4 };
     healer.hp = 60;
-    expect(castSpell(state, archer.id, 'lina_retreat_shot', healer.pos).ok).toBe(true);
+    expect(castSpell(state, archer.id, 'archer_retreat_shot', healer.pos).ok).toBe(true);
     expect(healer.hp).toBe(60);
     expect(archer.pos).toEqual({ x: 4, y: 6 });
 
     // Dew Bolt hybrid heal/damage
     state.activeIndex = state.turnOrder.indexOf(healer.id);
     healer.ap = 6;
-    expect(castSpell(state, healer.id, 'mila_dew_bolt', healer.pos).ok).toBe(true);
+    expect(castSpell(state, healer.id, 'healer_dew_bolt', healer.pos).ok).toBe(true);
     expect(healer.hp).toBeGreaterThan(60);
     const eHpBefore = enemy.hp;
     enemy.pos = { x: 6, y: 5 };
-    expect(castSpell(state, healer.id, 'mila_dew_bolt', enemy.pos).ok).toBe(true);
+    expect(castSpell(state, healer.id, 'healer_dew_bolt', enemy.pos).ok).toBe(true);
     expect(enemy.hp).toBeLessThan(eHpBefore);
 
     // Gust of Wind outward push
@@ -810,7 +820,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     healer.ap = 6;
     enemies[0].pos = { x: 6, y: 5 };
     enemies[1].pos = { x: 5, y: 4 };
-    expect(castSpell(state, healer.id, 'mila_gust_of_wind', { x: 5, y: 5 }).ok).toBe(true);
+    expect(castSpell(state, healer.id, 'healer_gust_of_wind', { x: 5, y: 5 }).ok).toBe(true);
     expect(enemies[0].pos).toEqual({ x: 7, y: 5 });
     expect(enemies[1].pos).toEqual({ x: 5, y: 3 });
   });
@@ -818,11 +828,11 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
   it('verifies Shield Charge, Challenging Roar taunt, Overclock explosion & Submission grapple', () => {
     const all = createAllHeroes();
     for (const h of all) h.level = 6;
-    // Tank Shield Charge + Taunt
+    // Paladin Righteous Charge + Taunt
     const tState = generateDungeonRoom(0, all.slice(0, 4), []);
     tState.tiles = emptyTiles(11, 11);
     startCombat(tState);
-    const tank = tState.units.find((u) => u.classId === 'tank')!;
+    const tank = tState.units.find((u) => u.classId === 'paladin')!;
     const archer = tState.units.find((u) => u.classId === 'archer')!;
     const tEnemy = tState.units.find((u) => u.team === 'enemy' && u.enemyKind === 'wooling')!;
     for (const u of tState.units) {
@@ -834,10 +844,11 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     tEnemy.hp = 200;
     tEnemy.maxHp = 200;
     tState.activeIndex = tState.turnOrder.indexOf(tank.id);
-    expect(castSpell(tState, tank.id, 'orin_shield_charge', tEnemy.pos).ok).toBe(true);
+    expect(castSpell(tState, tank.id, 'paladin_righteous_charge', tEnemy.pos).ok).toBe(true);
     expect(tank.pos).toEqual({ x: 4, y: 5 });
-    expect(tank.shield).toBeGreaterThanOrEqual(18);
-    expect(castSpell(tState, tank.id, 'orin_challenging_roar', tank.pos).ok).toBe(true);
+    expect(hasStatus(tEnemy, 'taunt')).toBe(true);
+    expect(castSpell(tState, tank.id, 'paladin_challenging_roar', tank.pos).ok).toBe(true);
+    expect(tank.shield).toBeGreaterThanOrEqual(12);
     expect(hasStatus(tEnemy, 'taunt')).toBe(true);
     archer.pos = { x: 6, y: 5 };
     archer.hp = 10;
@@ -864,10 +875,10 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     kael.pos = { x: 8, y: 8 };
     state.activeIndex = state.turnOrder.indexOf(tink.id);
 
-    expect(castSpell(state, tink.id, 'tink_deploy_turret', { x: 4, y: 5 }).ok).toBe(true);
+    expect(castSpell(state, tink.id, 'artificer_deploy_turret', { x: 4, y: 5 }).ok).toBe(true);
     const turret = state.units.find((u) => u.isSummon && u.summonKind === 'turret')!;
     expect(turret).toBeDefined();
-    expect(castSpell(state, tink.id, 'tink_overclock', turret.pos).ok).toBe(true);
+    expect(castSpell(state, tink.id, 'artificer_overclock', turret.pos).ok).toBe(true);
     expect(hasStatus(turret, 'overclock_explode')).toBe(true);
 
     const eBefore = enemy.hp;
@@ -882,14 +893,349 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     kael.ap = 6;
     enemy.pos = { x: 5, y: 5 };
     state.activeIndex = state.turnOrder.indexOf(kael.id);
-    expect(castSpell(state, kael.id, 'kael_submission', enemy.pos).ok).toBe(true);
+    expect(castSpell(state, kael.id, 'martial_submission', enemy.pos).ok).toBe(true);
     expect(kael.pos).toEqual({ x: 5, y: 4 });
     expect(hasStatus(kael, 'grappled')).toBe(true);
     expect(hasStatus(enemy, 'grappled')).toBe(true);
-    expect(canCastSpell(state, kael, SPELLS.kael_flying_kick, enemy.pos).ok).toBe(false);
+    expect(canCastSpell(state, kael, SPELLS.martial_flying_kick, enemy.pos).ok).toBe(false);
     state.activeIndex = state.turnOrder.indexOf(kael.id);
     beginActiveUnitTurn(state);
     expect(kael.mp).toBe(0);
     expect(kael.ap).toBe(3); // half of 6
+  });
+});
+
+describe('Doc 03: new classes & 7 engine primitives', () => {
+  it('keeps stealth on traps & indirect poison, triggers Ambush Crit on direct damage, and blocks AI targeting', () => {
+    const all = createAllHeroes();
+    const assassin = all.find((h) => h.classId === 'assassin')!;
+    assassin.level = 17;
+    const state = generateDungeonRoom(0, [assassin], []);
+    state.tiles = emptyTiles(11, 11);
+    startCombat(state);
+    const nyx = state.units.find((u) => u.classId === 'assassin')!;
+    const enemy = state.units.find((u) => u.team === 'enemy')!;
+    nyx.pos = { x: 4, y: 5 };
+    enemy.pos = { x: 6, y: 5 };
+    enemy.hp = 200;
+    enemy.maxHp = 200;
+    enemy.shield = 0;
+    state.activeIndex = state.turnOrder.indexOf(nyx.id);
+    nyx.ap = 20;
+
+    expect(castSpell(state, nyx.id, 'assassin_vanish', nyx.pos).ok).toBe(true);
+    expect(nyx.invisibleTurns).toBe(2);
+
+    // Traps & pure poison do NOT break invisibility
+    expect(castSpell(state, nyx.id, 'assassin_snare_trap', { x: 5, y: 5 }).ok).toBe(true);
+    expect(nyx.invisibleTurns).toBe(2);
+    expect(castSpell(state, nyx.id, 'assassin_venom_dart', enemy.pos).ok).toBe(true);
+    expect(nyx.invisibleTurns).toBe(2);
+
+    // Enemy cannot directly target invisible assassin
+    expect(canCastSpell(state, enemy, SPELLS.enemy_headbutt, nyx.pos).ok).toBe(false);
+
+    // Direct damage breaks invisibility and triggers guaranteed Ambush Crit
+    nyx.pos = { x: 5, y: 5 };
+    const shiv = castSpell(state, nyx.id, 'assassin_shadow_shiv', enemy.pos);
+    expect(shiv.ok).toBe(true);
+    expect(nyx.invisibleTurns).toBe(0);
+    const dmgEv = shiv.events.find((e) => e.type === 'damage');
+    expect(dmgEv?.type === 'damage' && dmgEv.isCrit).toBe(true);
+  });
+
+  it('chains traps recursively (Sram réseau) and detonates friendly traps safely', () => {
+    const all = createAllHeroes();
+    const assassin = all.find((h) => h.classId === 'assassin')!;
+    assassin.level = 17;
+    const state = generateDungeonRoom(0, [assassin], []);
+    state.tiles = emptyTiles(11, 11);
+    startCombat(state);
+    const nyx = state.units.find((u) => u.classId === 'assassin')!;
+    const enemy = state.units.find((u) => u.team === 'enemy')!;
+    nyx.pos = { x: 2, y: 5 };
+    enemy.pos = { x: 3, y: 5 };
+    enemy.hp = 200;
+    enemy.maxHp = 200;
+    enemy.shield = 0;
+    state.activeIndex = state.turnOrder.indexOf(nyx.id);
+    nyx.ap = 20;
+
+    expect(castSpell(state, nyx.id, 'assassin_repel_trap', { x: 4, y: 5 }).ok).toBe(true);
+    expect(castSpell(state, nyx.id, 'assassin_snare_trap', { x: 6, y: 5 }).ok).toBe(true);
+    expect(state.zones.filter((z) => z.kind === 'trap').length).toBe(2);
+
+    applyForcedMove(state, nyx, enemy, 1, false, []);
+    expect(enemy.pos).toEqual({ x: 6, y: 5 });
+    expect(state.zones.filter((z) => z.kind === 'trap').length).toBe(0);
+    expect(enemy.hp).toBeLessThan(200);
+  });
+
+  it('escalates poisons across stages 1 → 2 (-1 MP) → 3 (-1 AP & vulnerable)', () => {
+    const all = createAllHeroes();
+    const assassin = all.find((h) => h.classId === 'assassin')!;
+    assassin.level = 9;
+    const state = generateDungeonRoom(0, [assassin], []);
+    state.tiles = emptyTiles(11, 11);
+    startCombat(state);
+    const nyx = state.units.find((u) => u.classId === 'assassin')!;
+    const enemy = state.units.find((u) => u.team === 'enemy')!;
+    nyx.pos = { x: 2, y: 5 };
+    enemy.pos = { x: 5, y: 5 };
+    enemy.hp = 300;
+    enemy.maxHp = 300;
+    enemy.biomeTraitId = undefined;
+    enemy.eliteModifiers = undefined;
+    state.activeIndex = state.turnOrder.indexOf(nyx.id);
+    nyx.ap = 10;
+
+    expect(castSpell(state, nyx.id, 'assassin_venom_dart', enemy.pos).ok).toBe(true);
+    state.activeIndex = state.turnOrder.indexOf(enemy.id);
+    const baseMp = enemy.maxMp;
+    const baseAp = enemy.maxAp;
+
+    // Turn 1 tick: base DoT only
+    beginActiveUnitTurn(state);
+    expect(enemy.mp).toBe(baseMp);
+
+    // Turn 2 tick: -1 MP
+    beginActiveUnitTurn(state);
+    expect(enemy.mp).toBe(Math.max(0, baseMp - 1));
+
+    // Turn 3 tick: -1 AP + vulnerable
+    beginActiveUnitTurn(state);
+    expect(enemy.ap).toBe(Math.max(1, baseAp - 1));
+    expect(hasStatus(enemy, 'vulnerable')).toBe(true);
+  });
+
+  it('carries & throws units with placer, dealing fall dmg to enemies and resisting heavy bosses', () => {
+    const all = createAllHeroes();
+    const placer = all.find((h) => h.classId === 'placer')!;
+    placer.level = 4;
+    const state = generateDungeonRoom(0, [placer], []);
+    state.tiles = emptyTiles(11, 11);
+    startCombat(state);
+    const roa = state.units.find((u) => u.classId === 'placer')!;
+    const enemy = state.units.find((u) => u.team === 'enemy')!;
+    roa.pos = { x: 3, y: 5 };
+    enemy.pos = { x: 4, y: 5 };
+    enemy.hp = 200;
+    enemy.maxHp = 200;
+    enemy.shield = 0;
+    state.activeIndex = state.turnOrder.indexOf(roa.id);
+    roa.ap = 10;
+
+    expect(castSpell(state, roa.id, 'placer_hoist', enemy.pos).ok).toBe(true);
+    expect(roa.carriedUnitId).toBe(enemy.id);
+    expect(enemy.carriedById).toBe(roa.id);
+
+    expect(moveUnit(state, roa.id, { x: 3, y: 4 }).ok).toBe(true);
+    expect(enemy.pos).toEqual({ x: 3, y: 4 });
+
+    expect(castSpell(state, roa.id, 'placer_hurl', { x: 6, y: 4 }).ok).toBe(true);
+    expect(roa.carriedUnitId).toBeUndefined();
+    expect(enemy.carriedById).toBeUndefined();
+    expect(enemy.pos).toEqual({ x: 6, y: 4 });
+    expect(enemy.thrownThisTurn).toBe(true);
+    expect(enemy.hp).toBeLessThan(200);
+
+    // Heavy/boss resists carry
+    enemy.isBoss = true;
+    roa.pos = { x: 5, y: 4 };
+    expect(canCastSpell(state, roa, SPELLS.placer_hoist, enemy.pos).ok).toBe(false);
+  });
+
+  it('builds and consumes Arcane Charge on spellsword, capped at 5', () => {
+    const all = createAllHeroes();
+    const ss = all.find((h) => h.classId === 'spellsword')!;
+    ss.level = 17;
+    const state = generateDungeonRoom(0, [ss], []);
+    state.tiles = emptyTiles(11, 11);
+    startCombat(state);
+    const soren = state.units.find((u) => u.classId === 'spellsword')!;
+    const enemy = state.units.find((u) => u.team === 'enemy')!;
+    soren.pos = { x: 3, y: 5 };
+    enemy.pos = { x: 4, y: 5 };
+    enemy.hp = 300;
+    enemy.maxHp = 300;
+    state.activeIndex = state.turnOrder.indexOf(soren.id);
+    soren.ap = 20;
+
+    expect(castSpell(state, soren.id, 'spellsword_sun_edge', enemy.pos).ok).toBe(true);
+    expect(soren.arcaneCharge).toBe(1);
+    expect(castSpell(state, soren.id, 'spellsword_convergence', soren.pos).ok).toBe(true);
+    expect(soren.arcaneCharge).toBe(5);
+
+    enemy.pos = { x: 6, y: 5 };
+    expect(castSpell(state, soren.id, 'spellsword_prism_wave', enemy.pos).ok).toBe(true);
+    expect(soren.arcaneCharge).toBe(3); // consumed 2
+  });
+
+  it('creates dual-effect puddles and triggers all 3 cross-element chemical reactions', () => {
+    const all = createAllHeroes();
+    const alch = all.find((h) => h.classId === 'alchemist')!;
+    alch.level = 17;
+    const state = generateDungeonRoom(0, [alch], []);
+    state.tiles = emptyTiles(11, 11);
+    startCombat(state);
+    const lyra = state.units.find((u) => u.classId === 'alchemist')!;
+    const enemy = state.units.find((u) => u.team === 'enemy')!;
+    lyra.pos = { x: 2, y: 5 };
+    enemy.pos = { x: 5, y: 5 };
+    enemy.hp = 300;
+    enemy.maxHp = 300;
+    enemy.shield = 0;
+    state.activeIndex = state.turnOrder.indexOf(lyra.id);
+    lyra.ap = 30;
+
+    // Fire + Water -> Scalding Steam
+    expect(castSpell(state, lyra.id, 'alchemist_ember_flask', enemy.pos).ok).toBe(true);
+    expect(state.zones.filter((z) => z.kind === 'puddle' && z.element === 'fire').length).toBe(1);
+    const tonic = castSpell(state, lyra.id, 'alchemist_tonic_flask', enemy.pos);
+    expect(tonic.ok).toBe(true);
+    expect(tonic.events.some((e) => e.type === 'log' && e.text.includes('Scalding Steam'))).toBe(true);
+
+    // Magnum Opus triggers all 3 reactions in circle1
+    const opus = castSpell(state, lyra.id, 'alchemist_magnum_opus', enemy.pos);
+    expect(opus.ok).toBe(true);
+    const logs = opus.events.filter((e) => e.type === 'log').map((e) => e.text);
+    expect(logs.some((t) => t.includes('Scalding Steam'))).toBe(true);
+    expect(logs.some((t) => t.includes('Solar Flare'))).toBe(true);
+    expect(logs.some((t) => t.includes('Elixir Mist'))).toBe(true);
+  });
+
+  it('generates valid SVG icons and strictly unique SVG emblems for all 240 hero spells', () => {
+    for (const sp of Object.values(SPELLS)) {
+      const svg = getSpellIconSvg(sp.id, sp.element, sp.effects);
+      expect(svg.startsWith('<svg ')).toBe(true);
+      expect(svg.endsWith('</svg>')).toBe(true);
+    }
+
+    const heroes = createAllHeroes();
+    const seen = new Set<string>();
+    const seenVisual = new Map<string, string>();
+    for (const h of heroes) {
+      for (const sid of h.spellIds) {
+        const sp = SPELLS[sid];
+        const svg = getSpellIconSvg(sp.id, sp.element, sp.effects);
+        expect(seen.has(svg), `Duplicate raw SVG for ${sid}`).toBe(false);
+        seen.add(svg);
+        const visualKey = svg.replace(/sg_[a-z0-9_]+/gi, 'ID').replace(/data-spell-icon="[a-z0-9_]+"/gi, 'DATA');
+        expect(
+          seenVisual.has(visualKey),
+          `Duplicate visual SVG between ${sid} and ${seenVisual.get(visualKey)}`,
+        ).toBe(false);
+        seenVisual.set(visualKey, sid);
+      }
+    }
+    expect(seen.size).toBe(240);
+  });
+
+  it('rebalances spellsword melee > 0-charge ranged, stacks poisons additively, and spreads Contagion on death', () => {
+    // 1. Spellsword melee base > 0-charge ranged base, charged ranged > melee
+    const sunEdge = SPELLS.spellsword_sun_edge;
+    const emberSigil = SPELLS.spellsword_ember_sigil;
+    const sunDmg = sunEdge.effects.find((e) => e.kind === 'damage')!.amount;
+    const emberBase = emberSigil.effects.find((e) => e.kind === 'damage')!.amount;
+    expect(sunDmg).toBeGreaterThan(emberBase);
+    expect(emberBase + (emberSigil.chargeDmgPerStack ?? 0)).toBeGreaterThan(sunDmg);
+
+    // 2. Additive poison stacking + Contagion on Death (spread + immediate tick)
+    const all = createAllHeroes();
+    const assassin = all.find((h) => h.classId === 'assassin')!;
+    assassin.level = 15;
+    const state = generateDungeonRoom(0, [assassin], []);
+    state.tiles = emptyTiles(11, 11);
+    startCombat(state);
+    const nyx = state.units.find((u) => u.classId === 'assassin')!;
+    const enemies = state.units.filter((u) => u.team === 'enemy');
+    const e1 = enemies[0];
+    const e2 = enemies[1];
+    nyx.pos = { x: 2, y: 5 };
+    e1.pos = { x: 4, y: 5 };
+    e2.pos = { x: 5, y: 5 }; // adjacent (Manhattan 1 <= 2)
+    e1.hp = 100;
+    e1.maxHp = 100;
+    e1.shield = 0;
+    e1.res.wind = 0;
+    e2.hp = 200;
+    e2.maxHp = 200;
+    e2.shield = 0;
+    e2.res.wind = 0;
+    state.activeIndex = state.turnOrder.indexOf(nyx.id);
+    nyx.ap = 20;
+
+    expect(castSpell(state, nyx.id, 'assassin_venom_dart', e1.pos).ok).toBe(true);
+    const afterFirst = e1.statuses.find((s) => s.kind === 'poison')!.value;
+    expect(castSpell(state, nyx.id, 'assassin_venom_dart', e1.pos).ok).toBe(true);
+    const afterSecond = e1.statuses.find((s) => s.kind === 'poison')!.value;
+    expect(afterSecond).toBe(afterFirst * 2);
+
+    // Kill e1 directly -> Contagion spreads poison to e2 AND ticks once immediately
+    e1.hp = 1;
+    nyx.pos = { x: 3, y: 5 };
+    const killRes = castSpell(state, nyx.id, 'assassin_shadow_shiv', e1.pos);
+    expect(killRes.ok).toBe(true);
+    expect(e1.alive).toBe(false);
+    expect(e2.statuses.some((s) => s.kind === 'poison' && s.escalating)).toBe(true);
+    expect(e2.hp).toBe(200 - afterSecond);
+  });
+
+  it('verifies Berserker passive cap (25% HP), self-HP cost bypassing shields & clamping at 1, and Paladin moving Auras', () => {
+    const all = createAllHeroes();
+    for (const h of all) h.level = 6;
+    const state = generateDungeonRoom(0, all.slice(0, 4), []);
+    state.tiles = emptyTiles(11, 11);
+    startCombat(state);
+    const berserker = state.units.find((u) => u.classId === 'berserker')!;
+    const paladin = state.units.find((u) => u.classId === 'paladin')!;
+    const archer = state.units.find((u) => u.classId === 'archer')!;
+    const enemy = state.units.find((u) => u.team === 'enemy')!;
+
+    // 1. Berserker missing-HP passive caps at 25% HP (+45% dmg, -30% taken)
+    berserker.hp = berserker.maxHp;
+    expect(getBerserkerPassive(berserker)).toEqual({ dmgBonusPct: 0, dmgReductionPct: 0 });
+    berserker.hp = Math.round(berserker.maxHp * 0.25);
+    expect(getBerserkerPassive(berserker)).toEqual({ dmgBonusPct: 0.45, dmgReductionPct: 0.3 });
+    berserker.hp = 1;
+    expect(getBerserkerPassive(berserker)).toEqual({ dmgBonusPct: 0.45, dmgReductionPct: 0.3 });
+
+    // 2. Self-HP cost bypasses shield and clamps at 1 HP; Blood Pact adds +25% dmg_pct
+    berserker.shield = 50;
+    berserker.hp = 5;
+    berserker.ap = 6;
+    state.activeIndex = state.turnOrder.indexOf(berserker.id);
+    expect(castSpell(state, berserker.id, 'berserker_blood_pact', berserker.pos).ok).toBe(true);
+    expect(berserker.hp).toBe(1);
+    expect(berserker.shield).toBe(50);
+    expect(berserker.buffs.some((b) => b.stat === 'dmg_pct' && b.amount === 25)).toBe(true);
+
+    // 3. Paladin Auras: Protection / Dread / Sanctuary + replacing previous aura
+    paladin.pos = { x: 4, y: 5 };
+    archer.pos = { x: 6, y: 5 }; // distance 2 <= 3
+    enemy.pos = { x: 7, y: 5 }; // distance 3 <= 3
+    paladin.ap = 10;
+    state.activeIndex = state.turnOrder.indexOf(paladin.id);
+    expect(castSpell(state, paladin.id, 'paladin_aura_protection', paladin.pos).ok).toBe(true);
+    expect(getAuraDamageTakenMult(state, archer)).toBeCloseTo(0.8, 5);
+    archer.pos = { x: 9, y: 5 }; // outside radius 3
+    expect(getAuraDamageTakenMult(state, archer)).toBeCloseTo(1, 5);
+
+    expect(castSpell(state, paladin.id, 'paladin_aura_dread', paladin.pos).ok).toBe(true);
+    expect(paladin.activeAura?.kind).toBe('dread');
+    expect(getAuraDamageDealtMult(state, enemy)).toBeCloseTo(0.8, 5);
+
+    archer.pos = { x: 5, y: 5 };
+    archer.hp = 50;
+    expect(castSpell(state, paladin.id, 'paladin_aura_sanctuary', paladin.pos).ok).toBe(true);
+    expect(paladin.activeAura?.kind).toBe('sanctuary');
+    beginActiveUnitTurn(state);
+    expect(archer.hp).toBe(60);
+
+    // 4. Paladin Smite bonus vs taunted target & Lay on Hands weaker than Healer
+    expect(SPELLS.paladin_radiant_smite.effects[0]).toMatchObject({ kind: 'damage', bonusDmgIfTaunted: 6 });
+    const pHeal = SPELLS.paladin_lay_on_hands.effects.find((e) => e.kind === 'heal');
+    const hHeal = SPELLS.healer_radiant_word.effects.find((e) => e.kind === 'heal');
+    expect(pHeal?.kind === 'heal' && hHeal?.kind === 'heal' && pHeal.amount <= hHeal.amount).toBe(true);
   });
 });

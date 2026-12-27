@@ -32,12 +32,41 @@ export function drawGroundZones(g: Graphics, state: CombatState, iso: IsoConfig,
           .stroke({ color: col, alpha: 0.85, width: 2 });
         g.poly(diamond(sc.x, sc.y, hw * 0.56, hh * 0.56))
           .stroke({ color: 0xffffff, alpha: 0.7, width: 1.4 });
+      } else if (z.kind === 'puddle') {
+        const pulse = 0.34 + Math.sin(time * 2.8 + cell.x * 1.3 + cell.y) * 0.07;
+        g.ellipse(sc.x, sc.y, hw * 0.78, hh * 0.78)
+          .fill({ color: col, alpha: pulse })
+          .stroke({ color: col, alpha: 0.85, width: 1.8 });
+        g.ellipse(sc.x - hw * 0.16, sc.y - hh * 0.12, hw * 0.24, hh * 0.2)
+          .fill({ color: 0xffffff, alpha: 0.25 });
       } else {
         g.poly(diamond(sc.x, sc.y, hw - 3, hh - 1.5))
           .fill({ color: col, alpha: 0.24 })
           .stroke({ color: col, alpha: 0.9, width: 2 });
         g.moveTo(sc.x - 5, sc.y - 3).lineTo(sc.x + 5, sc.y + 3).stroke({ color: 0x1e160d, width: 2.2 });
         g.moveTo(sc.x + 5, sc.y - 3).lineTo(sc.x - 5, sc.y + 3).stroke({ color: 0x1e160d, width: 2.2 });
+      }
+    }
+  }
+
+  // Moving Paladin Auras (tiles within Manhattan radius of aura owner)
+  for (const u of state.units) {
+    if (!u.alive || !u.activeAura || u.activeAura.turnsLeft <= 0) continue;
+    const aura = u.activeAura;
+    const col =
+      aura.kind === 'protection' ? 0x3b82f6 : aura.kind === 'dread' ? 0xa855f7 : 0x10b981;
+    const pulse = 0.14 + Math.sin(time * 3.2) * 0.04;
+    for (let dy = -aura.radius; dy <= aura.radius; dy++) {
+      for (let dx = -aura.radius; dx <= aura.radius; dx++) {
+        if (Math.abs(dx) + Math.abs(dy) > aura.radius) continue;
+        const x = u.pos.x + dx;
+        const y = u.pos.y + dy;
+        const tile = state.tiles[y]?.[x];
+        if (!tile || tile === 'wall' || tile === 'void') continue;
+        const sc = gridToScreen({ x, y }, iso);
+        g.poly(diamond(sc.x, sc.y, hw - 2, hh - 1))
+          .fill({ color: col, alpha: pulse })
+          .stroke({ color: col, alpha: 0.42, width: 1.2 });
       }
     }
   }
@@ -221,6 +250,9 @@ export function drawUnitHudAndStatuses(
         taunt: 0xef4444,
         grappled: 0xf97316,
         overclock_explode: 0xeab308,
+        marked: 0xe11d48,
+        push_immune: 0x78716c,
+        spell_parry: 0x818cf8,
       };
       const col = colorMap[st.kind] ?? 0x06b6d4;
       g.circle(px, pipBaseY, 3.6).fill({ color: col }).stroke({ color: 0x1e160d, width: 1.2 });
@@ -237,6 +269,12 @@ export function drawUnitHudAndStatuses(
   if (u.shield > 0) {
     const shRatio = Math.max(0, Math.min(1, u.shield / Math.max(1, u.maxHp)));
     g.rect(x - barW / 2, topY - 4, barW * shRatio, 3).fill({ color: 0x38bdf8 });
+  }
+  if ((u.arcaneCharge ?? 0) > 0) {
+    const charges = Math.min(5, u.arcaneCharge ?? 0);
+    for (let i = 0; i < charges; i++) {
+      g.circle(x - 12 + i * 6, topY - 8, 2.3).fill({ color: 0xfef08a }).stroke({ color: 0x92400e, width: 1 });
+    }
   }
   if (u.bossMechanic?.invulnerable) {
     g.roundRect(x - barW / 2 - 1, topY - 1, barW + 2, barH + 2, 2)
@@ -312,6 +350,18 @@ interface PillEntry {
   label: Text;
 }
 
+export interface FloatingTextDrawOpts {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  alpha: number;
+  fontSize?: number;
+  scale?: number;
+  badgeBg?: string;
+  badgeBorder?: string;
+}
+
 /** Pools pill badges and floating combat texts to prevent per-frame GPU Text churn. */
 export class LabelPool {
   private layer: Container;
@@ -319,13 +369,16 @@ export class LabelPool {
   private pillIdx = 0;
   private floats: Text[] = [];
   private floatIdx = 0;
+  private floatBadges: PillEntry[] = [];
+  private floatBadgeIdx = 0;
   private pillStyle = new TextStyle({ fontSize: 11, fontWeight: 'bold', fontFamily: 'sans-serif', fill: 0xffffff });
   private floatStyle = new TextStyle({
-    fontSize: 16,
+    fontSize: 22,
     fontWeight: 'bold',
     fontFamily: 'sans-serif',
     fill: 0xffffff,
-    stroke: { color: 0x1e160d, width: 3 },
+    stroke: { color: 0x120d08, width: 4.5 },
+    dropShadow: { color: 0x000000, alpha: 0.55, blur: 3, distance: 2 },
   });
 
   constructor(layer: Container) {
@@ -335,6 +388,7 @@ export class LabelPool {
   public beginFrame(): void {
     this.pillIdx = 0;
     this.floatIdx = 0;
+    this.floatBadgeIdx = 0;
   }
 
   public addPill(x: number, y: number, text: string, fg: string, bg: string): void {
@@ -359,7 +413,48 @@ export class LabelPool {
     entry.bg.roundRect(-w / 2, -9, w, 18, 9).fill({ color: cssHex(bg, 0xfffdf6), alpha: 0.94 }).stroke({ color: 0x6e5534, width: 1.4 });
   }
 
-  public addFloatingText(x: number, y: number, text: string, color: string, alpha: number): void {
+  public addFloatingText(opts: FloatingTextDrawOpts): void {
+    const scale = opts.scale ?? 1;
+    const fontSize = opts.fontSize ?? 22;
+    if (opts.badgeBg) {
+      let entry = this.floatBadges[this.floatBadgeIdx];
+      if (!entry) {
+        const container = new Container();
+        const bgGfx = new Graphics();
+        const label = new Text({
+          text: '',
+          style: new TextStyle({
+            fontSize: 20,
+            fontWeight: 'bold',
+            fontFamily: 'sans-serif',
+            fill: 0xffffff,
+            stroke: { color: 0x120d08, width: 3 },
+          }),
+        });
+        label.anchor.set(0.5);
+        container.addChild(bgGfx, label);
+        this.layer.addChild(container);
+        entry = { container, bg: bgGfx, label };
+        this.floatBadges.push(entry);
+      }
+      this.floatBadgeIdx++;
+      entry.container.visible = true;
+      entry.container.position.set(opts.x, opts.y);
+      entry.container.scale.set(scale);
+      entry.container.alpha = Math.max(0, Math.min(1, opts.alpha));
+      entry.label.text = opts.text;
+      entry.label.style.fontSize = fontSize;
+      entry.label.style.fill = cssHex(opts.color, 0xffffff);
+      const w = Math.max(36, entry.label.width + 20);
+      const h = Math.max(26, entry.label.height + 10);
+      entry.bg.clear();
+      entry.bg
+        .roundRect(-w / 2, -h / 2, w, h, h / 2)
+        .fill({ color: cssHex(opts.badgeBg, 0x1e293b), alpha: 0.94 })
+        .stroke({ color: cssHex(opts.badgeBorder ?? opts.color, 0xfbbf24), width: 2.2 });
+      return;
+    }
+
     let t = this.floats[this.floatIdx];
     if (!t) {
       t = new Text({ text: '', style: this.floatStyle.clone() });
@@ -369,10 +464,12 @@ export class LabelPool {
     }
     this.floatIdx++;
     t.visible = true;
-    t.position.set(x, y);
-    t.text = text;
-    t.style.fill = cssHex(color, 0xffffff);
-    t.alpha = Math.max(0, Math.min(1, alpha));
+    t.position.set(opts.x, opts.y);
+    t.scale.set(scale);
+    t.text = opts.text;
+    t.style.fontSize = fontSize;
+    t.style.fill = cssHex(opts.color, 0xffffff);
+    t.alpha = Math.max(0, Math.min(1, opts.alpha));
   }
 
   public endFrame(): void {
@@ -382,12 +479,17 @@ export class LabelPool {
     for (let i = this.floatIdx; i < this.floats.length; i++) {
       this.floats[i].visible = false;
     }
+    for (let i = this.floatBadgeIdx; i < this.floatBadges.length; i++) {
+      this.floatBadges[i].container.visible = false;
+    }
   }
 
   public destroy(): void {
     for (const p of this.pills) p.container.destroy({ children: true });
     for (const f of this.floats) f.destroy();
+    for (const b of this.floatBadges) b.container.destroy({ children: true });
     this.pills = [];
     this.floats = [];
+    this.floatBadges = [];
   }
 }

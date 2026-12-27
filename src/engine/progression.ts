@@ -42,6 +42,8 @@ export function mergeItemStats(target: ItemStats, add: ItemStats): void {
   if (add.initiative) target.initiative = (target.initiative ?? 0) + add.initiative;
   if (add.guile) target.guile = (target.guile ?? 0) + add.guile;
   if (add.rangeBonus) target.rangeBonus = (target.rangeBonus ?? 0) + add.rangeBonus;
+  if (add.critChance) target.critChance = (target.critChance ?? 0) + add.critChance;
+  if (add.critMult) target.critMult = (target.critMult ?? 0) + add.critMult;
   if (add.allElem) target.allElem = (target.allElem ?? 0) + add.allElem;
   if (add.allRes) target.allRes = (target.allRes ?? 0) + add.allRes;
   if (add.elem) {
@@ -318,6 +320,8 @@ function applyItemStatsToBlock(stats: StatBlock, src: ItemStats): void {
   if (src.rangeBonus) stats.range += src.rangeBonus;
   if (src.initiative) stats.initiative += src.initiative;
   if (src.guile) stats.guile += src.guile;
+  if (src.critChance) stats.critChance = (stats.critChance ?? 5) + src.critChance;
+  if (src.critMult) stats.critMult = (stats.critMult ?? 1.5) + src.critMult;
   if (src.allElem) {
     for (const el of ELEMENT_ORDER) stats.elem[el] += src.allElem;
   }
@@ -353,6 +357,8 @@ export function getEffectiveStats(hero: Hero, blessings: Blessing[] = []): StatB
     range: hero.baseStats.range ?? 0,
     initiative: hero.baseStats.initiative + lvlBonus * 2,
     guile: (hero.baseStats.guile ?? 0) + (alloc?.guile ?? 0),
+    critChance: hero.baseStats.critChance ?? 5,
+    critMult: hero.baseStats.critMult ?? 1.5,
     elem,
     res,
   };

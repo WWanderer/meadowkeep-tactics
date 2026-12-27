@@ -119,6 +119,11 @@ function createHeroUnit(
     elem: { ...stats.elem },
     res: { ...stats.res },
     guile: stats.guile,
+    critChance: stats.critChance ?? 5,
+    critMult: stats.critMult ?? 1.5,
+    facing: { x: 1, y: 0 },
+    invisibleTurns: 0,
+    arcaneCharge: 0,
     initiative: stats.initiative,
     rangeBonus,
     lifestealPct,
@@ -145,6 +150,7 @@ function createHeroUnit(
     alive: true,
   };
 }
+
 
 export interface DungeonRoomOptions {
   isElite?: boolean;

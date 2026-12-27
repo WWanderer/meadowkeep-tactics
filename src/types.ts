@@ -135,14 +135,18 @@ export type MaterialId =
   | 'matriarch_heart';
 export type SetId = 'wooling' | 'slime' | 'goblin' | 'gobking' | 'bog';
 export type HeroClassId =
-  | 'brawler'
+  | 'berserker'
   | 'archer'
   | 'healer'
-  | 'tank'
+  | 'paladin'
   | 'artificer'
   | 'summoner'
   | 'mage'
-  | 'martial';
+  | 'martial'
+  | 'assassin'
+  | 'placer'
+  | 'spellsword'
+  | 'alchemist';
 export type SummonKind = 'turret' | 'sprite' | 'golem';
 export type EnemyKind =
   | 'wooling'
@@ -162,8 +166,11 @@ export type StatusKind =
   | 'mp_drain'
   | 'taunt'
   | 'grappled'
-  | 'overclock_explode';
-export type ZoneKind = 'glyph' | 'trap';
+  | 'overclock_explode'
+  | 'marked'
+  | 'push_immune'
+  | 'spell_parry';
+export type ZoneKind = 'glyph' | 'trap' | 'puddle';
 
 export type BuffStat =
   | 'ap'
@@ -172,6 +179,9 @@ export type BuffStat =
   | 'range'
   | 'all_elem'
   | 'all_res'
+  | 'crit_chance'
+  | 'crit_mult'
+  | 'dmg_pct'
   | ElementId
   | 'res_earth'
   | 'res_wind'
@@ -179,6 +189,15 @@ export type BuffStat =
   | 'res_water'
   | 'res_light'
   | 'res_dark';
+
+export type AuraKind = 'protection' | 'dread' | 'sanctuary';
+
+export interface UnitAura {
+  kind: AuraKind;
+  radius: number;
+  value: number;
+  turnsLeft: number;
+}
 
 export interface StatusEffect {
   kind: StatusKind;
@@ -188,14 +207,19 @@ export interface StatusEffect {
   sourceUnitId?: string;
   linkedUnitId?: string;
   apHalved?: boolean;
+  escalating?: boolean;
+  turnsActive?: number;
 }
 
 export type ZoneEffect =
   | { kind: 'damage'; amount: number; element: ElementId }
   | { kind: 'heal'; amount: number; element?: ElementId }
+  | { kind: 'shield'; amount: number }
   | { kind: 'cleanse'; count: number }
+  | { kind: 'buff'; stat: BuffStat; amount: number; duration: number }
   | { kind: 'status'; status: StatusKind; value: number; duration: number; element?: ElementId }
-  | { kind: 'push'; tiles: number };
+  | { kind: 'push'; tiles: number; pushFromCenter?: boolean }
+  | { kind: 'pull'; tiles: number };
 
 export interface GroundZone {
   id: string;
@@ -208,6 +232,10 @@ export interface GroundZone {
   triggerAoe?: AoEShape;
   turnsLeft: number;
   effects: ZoneEffect[];
+  element?: ElementId;
+  allyEffects?: ZoneEffect[];
+  enemyEffects?: ZoneEffect[];
+  chainBonusPct?: number;
 }
 
 export interface StatBlock {
@@ -217,6 +245,8 @@ export interface StatBlock {
   range: number;
   initiative: number;
   guile: number;
+  critChance?: number;
+  critMult?: number;
   elem: ElementStats;
   res: ElementStats;
 }
@@ -228,6 +258,8 @@ export interface ItemStats {
   initiative?: number;
   guile?: number;
   rangeBonus?: number;
+  critChance?: number;
+  critMult?: number;
   allElem?: number;
   allRes?: number;
   elem?: Partial<ElementStats>;
@@ -241,6 +273,8 @@ export interface ItemStatRanges {
   initiative?: StatRange;
   guile?: StatRange;
   rangeBonus?: number;
+  critChance?: StatRange;
+  critMult?: StatRange;
   allElem?: StatRange;
   allRes?: StatRange;
   elem?: Partial<Record<ElementId, StatRange>>;
@@ -279,16 +313,46 @@ export function emptyCharacteristicAlloc(): CharacteristicAlloc {
 }
 
 export type SpellEffect =
-  | { kind: 'damage'; amount: number; element: ElementId; target: 'enemy' | 'any' }
+  | {
+      kind: 'damage';
+      amount: number;
+      element: ElementId;
+      target: 'enemy' | 'any';
+      lifestealPct?: number;
+      bonusDmgBelowHpPct?: { pct: number; bonusPct: number };
+      bonusDmgPerDebuffPct?: number;
+      bonusDmgIfThrownThisTurn?: number;
+      bonusDmgIfCarrying?: number;
+      bonusDmgIfTaunted?: number;
+    }
   | { kind: 'heal'; amount: number; element?: ElementId; target: 'ally' | 'self' | 'any' | 'summon' }
-  | { kind: 'shield'; amount: number; target: 'ally' | 'self' | 'any' | 'summon' }
+  | {
+      kind: 'shield';
+      amount: number;
+      target: 'ally' | 'self' | 'any' | 'summon';
+      bonusPerCharge?: number;
+      bonusPerMissingHpPct?: number;
+    }
+  | { kind: 'activate_aura'; auraKind: AuraKind; radius: number; value: number; duration: number }
   | { kind: 'cleanse'; count: number; target: 'ally' | 'self' | 'any' | 'summon' }
   | { kind: 'push'; tiles: number; diagonalTiles?: number; target: 'enemy' | 'any'; pushFromCenter?: boolean }
-  | { kind: 'pull'; tiles: number; target: 'enemy' | 'any' }
+  | { kind: 'pull'; tiles: number; target: 'enemy' | 'any'; pullToCenter?: boolean }
   | { kind: 'self_push'; tiles: number; diagonalTiles?: number }
   | { kind: 'charge'; target: 'enemy'; damageAmount: number; element: ElementId; shieldAmount?: number }
   | { kind: 'swap'; target: 'unit' | 'ally' | 'enemy' | 'summon' }
-  | { kind: 'jump_behind'; target: 'enemy'; grappleDuration: number }
+  | { kind: 'jump_behind'; target: 'enemy'; grappleDuration?: number }
+  | { kind: 'invisibility'; duration: number; target: 'self' | 'ally' }
+  | { kind: 'carry'; target: 'ally' | 'enemy' | 'unit' }
+  | { kind: 'throw'; range: number; allyShield?: number }
+  | { kind: 'arcane_charge'; delta: number; fillToMax?: boolean; perTwoTargets?: boolean }
+  | { kind: 'detonate_trap'; bonusChainPct?: number }
+  | { kind: 'tick_poisons'; consumeTurn?: boolean }
+  | { kind: 'spread_poisons'; radius: number; bonusDuration?: number }
+  | { kind: 'trigger_puddle'; bonusReactionPct?: number }
+  | { kind: 'expand_puddles' }
+  | { kind: 'ignite_puddles'; bonusDmg: number }
+  | { kind: 'all_reactions' }
+  | { kind: 'push_to_puddle'; tiles: number }
   | {
       kind: 'summon';
       summonKind: SummonKind;
@@ -320,6 +384,8 @@ export type SpellEffect =
       duration: number;
       element?: ElementId;
       target: 'enemy' | 'ally' | 'self' | 'any' | 'summon';
+      escalating?: boolean;
+      initialTurnsActive?: number;
     }
   | {
       kind: 'place_zone';
@@ -329,8 +395,15 @@ export type SpellEffect =
       duration: number;
       triggerAoe?: AoEShape;
       effects: ZoneEffect[];
+      element?: ElementId;
+      allyEffects?: ZoneEffect[];
+      enemyEffects?: ZoneEffect[];
+      chainBonusPct?: number;
+      doubleReaction?: boolean;
     }
   | { kind: 'teleport' };
+
+export type CritCondition = 'backstab' | 'from_invisibility' | 'target_marked' | 'target_below_hp_pct';
 
 export interface Spell {
   id: string;
@@ -354,6 +427,17 @@ export interface Spell {
   vfx: 'slash' | 'arrow' | 'beam' | 'shockwave' | 'shield' | 'heal' | 'leap';
   effects: SpellEffect[];
   rank3Perk?: string;
+  guaranteedCritIf?: CritCondition[];
+  critBonusMult?: number;
+  breaksInvisibility?: boolean;
+  chargeConsume?: number;
+  chargeDmgPerStack?: number;
+  chargeShieldPerStack?: number;
+  chargeLifestealPerStack?: number;
+  refundApOnKill?: number;
+  cdReduceOnCritKill?: number;
+  refundChargeOnKill?: number;
+  selfHpCostPct?: number;
 }
 
 export interface ItemSetBonus {
@@ -579,6 +663,16 @@ export interface CombatUnit {
   elem: ElementStats;
   res: ElementStats;
   guile: number;
+  critChance?: number;
+  critMult?: number;
+  facing?: GridPos;
+  invisibleTurns?: number;
+  lastSeenPos?: GridPos;
+  carriedUnitId?: string;
+  carriedById?: string;
+  thrownThisTurn?: boolean;
+  arcaneCharge?: number;
+  activeAura?: UnitAura;
   bestElement?: ElementId;
   initiative: number;
   rangeBonus: number;
@@ -636,6 +730,7 @@ export type CombatEvent =
       damageType: ElementId | 'collision' | 'poison';
       element?: ElementId;
       pos: GridPos;
+      isCrit?: boolean;
     }
   | { type: 'heal'; unitId: string; amount: number; element?: ElementId; pos: GridPos }
   | { type: 'shield'; unitId: string; amount: number; pos: GridPos }

@@ -252,10 +252,10 @@ describe('Design Doc 02: 9 non-rectangular procedural arenas', () => {
 
 describe('Playtest fixes: summon adaptive element & rebalance', () => {
   it('adapts Vesper sprite spells to bestElement, grants +15% res (capped), and applies new CDs/HP', () => {
-    expect(SPELLS.tink_deploy_turret.cooldown).toBe(4);
-    expect(SPELLS.tink_deploy_beacon.cooldown).toBe(5);
-    expect(SPELLS.vesper_summon_sprite.cooldown).toBe(4);
-    expect(SPELLS.vesper_summon_golem.cooldown).toBe(5);
+    expect(SPELLS.artificer_deploy_turret.cooldown).toBe(4);
+    expect(SPELLS.artificer_deploy_beacon.cooldown).toBe(5);
+    expect(SPELLS.summoner_summon_sprite.cooldown).toBe(4);
+    expect(SPELLS.summoner_summon_golem.cooldown).toBe(5);
 
     const vesper = createAllHeroes().find((h) => h.classId === 'summoner')!;
     vesper.baseStats.elem.dark = 80;
@@ -273,7 +273,7 @@ describe('Playtest fixes: summon adaptive element & rebalance', () => {
     state.activeIndex = state.turnOrder.indexOf(vUnit.id);
     vUnit.ap = 6;
 
-    const res = castSpell(state, vUnit.id, 'vesper_summon_sprite', { x: 5, y: 4 });
+    const res = castSpell(state, vUnit.id, 'summoner_summon_sprite', { x: 5, y: 4 });
     expect(res.ok).toBe(true);
     const sprite = state.units.find((u) => u.isSummon && u.ownerUnitId === vUnit.id)!;
     expect(sprite.bestElement).toBe('dark');
@@ -292,7 +292,7 @@ describe('Diagonal push corner blocking', () => {
       Array.from({ length: state.width }, () => 'floor'),
     );
     const archer = state.units.find((u) => u.classId === 'archer')!;
-    const blocker = state.units.find((u) => u.classId === 'tank')!;
+    const blocker = state.units.find((u) => u.classId === 'paladin')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
     for (const u of state.units) {
       if (u.id !== archer.id && u.id !== blocker.id && u.id !== enemy.id) u.alive = false;

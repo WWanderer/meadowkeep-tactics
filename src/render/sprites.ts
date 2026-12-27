@@ -156,7 +156,7 @@ export function drawArticulatedHero(
         ? '#f3a6c8'
         : classId === 'archer'
           ? '#1e8449'
-          : classId === 'tank'
+          : classId === 'paladin'
             ? '#1a5276'
             : '#a93226';
     const capeShade =
@@ -164,7 +164,7 @@ export function drawArticulatedHero(
         ? '#d982a9'
         : classId === 'archer'
           ? '#145a32'
-          : classId === 'tank'
+          : classId === 'paladin'
             ? '#154360'
             : '#7b241c';
     ctx.fillStyle = capeBase;
@@ -237,12 +237,12 @@ export function drawArticulatedHero(
     ctx.fill();
 
     // Class torso trim
-    if (classId === 'tank') {
+    if (classId === 'paladin') {
       // Cobalt/gold tabard cross
       ctx.fillStyle = '#d4ac0d';
       ctx.fillRect(-1.8, -26 + bob + hunch, 3.6, 17);
       ctx.fillRect(-7, -21 + bob + hunch, 14, 3);
-    } else if (classId === 'brawler') {
+    } else if (classId === 'berserker') {
       // Crossed chest strap
       ctx.strokeStyle = '#5c3a21';
       ctx.lineWidth = 2.6;
@@ -294,6 +294,38 @@ export function drawArticulatedHero(
       ctx.moveTo(6, -26 + bob + hunch);
       ctx.lineTo(-2, -14 + bob + hunch);
       ctx.stroke();
+    } else if (classId === 'assassin') {
+      // Dark leather harness + violet scarf
+      ctx.strokeStyle = '#e879f9';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(-8, -26 + bob + hunch);
+      ctx.lineTo(7, -13 + bob + hunch);
+      ctx.stroke();
+    } else if (classId === 'placer') {
+      // Heavy cyan shoulder sash
+      ctx.fillStyle = '#67e8f9';
+      ctx.fillRect(-8, -25 + bob + hunch, 16, 4);
+    } else if (classId === 'spellsword') {
+      // Golden arcane tabard stripe
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(-2, -26 + bob + hunch, 4, 18);
+    } else if (classId === 'alchemist') {
+      // Potion bandolier across chest
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-8, -25 + bob + hunch);
+      ctx.lineTo(7, -12 + bob + hunch);
+      ctx.stroke();
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(-2, -20 + bob + hunch, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(3, -16 + bob + hunch, 2.2, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     // Belt + gold buckle
@@ -393,7 +425,7 @@ export function drawArticulatedHero(
   }
 
   // Class sculpted hair, headwear & detailed weapons
-  if (classId === 'brawler') {
+  if (classId === 'berserker') {
     // Spiky auburn hair
     if (!flashing) {
       ctx.fillStyle = '#7e3b1b';
@@ -560,7 +592,7 @@ export function drawArticulatedHero(
     ctx.arc(4, -24, 2.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
-  } else if (classId === 'tank') {
+  } else if (classId === 'paladin') {
     // Visored steel helm + crimson plume
     ctx.fillStyle = '#6c7a89';
     ctx.beginPath();
@@ -748,6 +780,94 @@ export function drawArticulatedHero(
     ctx.arc(0, 0, 5.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+    ctx.restore();
+  } else if (classId === 'assassin') {
+    // Deep shadow hood + mask
+    ctx.fillStyle = '#2e1065';
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(0, headY - 2, 11.4, Math.PI * 0.9, Math.PI * 2.1);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#1e1b4b';
+    ctx.fillRect(-8, headY + 1, 17, 6);
+    // Curved dagger
+    ctx.save();
+    ctx.translate(12 + swing * 0.5, -16 + bob + hunch);
+    ctx.rotate(-0.4 + swing * 0.05);
+    ctx.fillStyle = '#e879f9';
+    ctx.beginPath();
+    ctx.moveTo(0, -14);
+    ctx.lineTo(4, 2);
+    ctx.lineTo(-2, 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  } else if (classId === 'placer') {
+    // High ponytail + cyan headband
+    if (!flashing) {
+      ctx.fillStyle = '#0c4a6e';
+      ctx.beginPath();
+      ctx.arc(0, headY - 4, 10.6, Math.PI * 0.9, Math.PI * 2.1);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#67e8f9';
+    ctx.fillRect(-10.8, headY - 6.5, 21.6, 3.6);
+    ctx.strokeRect(-10.8, headY - 6.5, 21.6, 3.6);
+    // Glowing grip bracers
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(12 + swing * 0.4, -17 + bob + hunch, 5.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (classId === 'spellsword') {
+    // Swept bronze hair + glowing rune blade
+    if (!flashing) {
+      ctx.fillStyle = '#78350f';
+      ctx.beginPath();
+      ctx.arc(0, headY - 4, 10.8, Math.PI * 0.9, Math.PI * 2.1);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.save();
+    ctx.translate(12 + swing * 0.5, -18 + bob + hunch);
+    ctx.rotate(-0.35 + swing * 0.04);
+    ctx.fillStyle = '#fef08a';
+    ctx.strokeStyle = '#92400e';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -18);
+    ctx.lineTo(3.6, 2);
+    ctx.lineTo(-3.6, 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  } else if (classId === 'alchemist') {
+    // Wide-brim herbarium hat + bubbling flask
+    ctx.fillStyle = '#065f46';
+    ctx.strokeStyle = '#022c22';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.ellipse(0, headY - 7.5, 14, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, headY - 9, 8.5, Math.PI, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.save();
+    ctx.translate(12, -16 + bob + hunch);
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#e5e7eb';
+    ctx.fillRect(-2, -9, 4, 4);
     ctx.restore();
   }
 

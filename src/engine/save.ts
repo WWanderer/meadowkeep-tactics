@@ -4,7 +4,7 @@ import { createStarterQuests } from '../data/quests.ts';
 import { emptyCharacteristicAlloc, type SaveState } from '../types.ts';
 
 const SAVE_KEY = 'meadowkeep_tactics_save_v1';
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 5;
 
 export function createInitialSave(): SaveState {
   const roster = createAllHeroes();

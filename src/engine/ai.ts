@@ -37,12 +37,20 @@ function chooseNextAiAction(
   if (!unit || unit.team !== expectedTeam || !unit.alive) return null;
   if (requireSummon && !unit.isSummon) return null;
 
-  const opponents = state.units.filter((u) => u.team !== expectedTeam && u.alive);
+  const opponents = state.units.filter(
+    (u) => u.team !== expectedTeam && u.alive && !u.carriedById,
+  );
   if (opponents.length === 0) return null;
+
+  const visibleOpponents = opponents.filter((u) => (u.invisibleTurns ?? 0) === 0);
+  const focusPositions: GridPos[] =
+    visibleOpponents.length > 0
+      ? visibleOpponents.map((o) => o.pos)
+      : opponents.map((o) => o.lastSeenPos ?? o.pos);
 
   const tauntStatus = unit.statuses.find((s) => s.kind === 'taunt' && s.turnsLeft > 0);
   const taunter = tauntStatus?.sourceUnitId
-    ? opponents.find((o) => o.id === tauntStatus.sourceUnitId)
+    ? visibleOpponents.find((o) => o.id === tauntStatus.sourceUnitId)
     : undefined;
 
   let bestCast: { spellId: string; target: GridPos; score: number } | null = null;
@@ -73,7 +81,7 @@ function chooseNextAiAction(
     const { cells: reachable, lock } = getReachableCellsForUnit(state, unit);
     let bestMove: { pos: GridPos; score: number } | null = null;
     const origPos = { ...unit.pos };
-    const focusTargets = taunter ? [taunter] : opponents;
+    const targetCoords = taunter ? [taunter.pos] : focusPositions;
 
     for (const [, path] of reachable) {
       const dest = path[path.length - 1];
@@ -88,9 +96,15 @@ function chooseNextAiAction(
       if (state.tiles[dest.y]?.[dest.x] === 'mud') hazardPenalty += 10;
       if (state.tiles[dest.y]?.[dest.x] === 'hazard') hazardPenalty += 18;
       for (const z of state.zones) {
-        if (z.kind !== 'glyph' || !z.cells.some((c) => samePos(c, dest))) continue;
-        if (z.effects.some((e) => e.kind === 'damage')) hazardPenalty += 30;
-        if (z.effects.some((e) => e.kind === 'heal') && unit.hp < unit.maxHp * 0.8) hazardPenalty -= 15;
+        if (!z.cells.some((c) => samePos(c, dest))) continue;
+        if (z.kind === 'glyph') {
+          if (z.effects.some((e) => e.kind === 'damage')) hazardPenalty += 30;
+          if (z.effects.some((e) => e.kind === 'heal') && unit.hp < unit.maxHp * 0.8) hazardPenalty -= 15;
+        } else if (z.kind === 'puddle') {
+          const effs = z.ownerTeam === unit.team ? (z.allyEffects ?? []) : (z.enemyEffects ?? []);
+          if (effs.some((e) => e.kind === 'damage')) hazardPenalty += 28;
+          if (effs.some((e) => e.kind === 'heal') && unit.hp < unit.maxHp * 0.8) hazardPenalty -= 15;
+        }
       }
 
       let castScore = 0;
@@ -108,7 +122,7 @@ function chooseNextAiAction(
         }
       }
 
-      const nearestDist = Math.min(...focusTargets.map((e) => manhattan(dest, e.pos)));
+      const nearestDist = Math.min(...targetCoords.map((p) => manhattan(dest, p)));
       const idealDist = unit.preferredRange === 'ranged' || unit.preferredRange === 'support' ? 3 : 1;
       const posScore = -Math.abs(nearestDist - idealDist) * 3 - path.length * 0.2 - hazardPenalty;
       const total = castScore > 0 ? castScore + 100 + posScore : posScore;
@@ -120,7 +134,7 @@ function chooseNextAiAction(
     unit.pos = origPos;
 
     if (bestMove) {
-      const currentNearest = Math.min(...focusTargets.map((e) => manhattan(origPos, e.pos)));
+      const currentNearest = Math.min(...targetCoords.map((p) => manhattan(origPos, p)));
       const idealDist = unit.preferredRange === 'ranged' || unit.preferredRange === 'support' ? 3 : 1;
       const currentScore = -Math.abs(currentNearest - idealDist) * 3;
       if (bestMove.score > currentScore + 0.5) {
@@ -151,6 +165,7 @@ function scoreSpellCast(
       const isAlly = u.team === caster.team;
 
       if (eff.kind === 'damage' && !isAlly) {
+        if ((u.invisibleTurns ?? 0) > 0) continue;
         const effRes = getEffectiveRes(u, eff.element);
         if (effRes >= 100) {
           // Heavily avoid immune targets unless no better option exists
