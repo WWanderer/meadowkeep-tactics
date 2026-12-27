@@ -100,7 +100,7 @@ export function getAuraDamageTakenMult(state: CombatState, target: CombatUnit): 
       }
     }
   }
-  return (1 - maxProt / 100) * (1 - getBerserkerPassive(target).dmgReductionPct);
+  return 1 - maxProt / 100;
 }
 
 export function hasStatus(unit: CombatUnit, kind: StatusKind): boolean {
@@ -275,7 +275,8 @@ export function getEffectiveRes(unit: CombatUnit, element: ElementId): number {
   const buffSum = unit.buffs
     .filter((b) => b.stat === resKey || b.stat === 'all_res')
     .reduce((sum, b) => sum + b.amount, 0);
-  const raw = (unit.res?.[element] ?? 0) + buffSum;
+  const berserkerRes = Math.round(getBerserkerPassive(unit).dmgReductionPct * 100);
+  const raw = (unit.res?.[element] ?? 0) + buffSum + berserkerRes;
   return unit.team === 'player' ? Math.min(PLAYER_RES_CAP, raw) : raw;
 }
 
