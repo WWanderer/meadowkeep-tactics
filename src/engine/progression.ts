@@ -1,26 +1,61 @@
-import { getItemById, ITEM_SETS } from '../data/items.ts';
-import { MAX_SPELL_RANK } from '../data/spells.ts';
-import type {
-  Blessing,
-  CraftingRecipe,
-  EnemyKind,
-  GearItem,
-  GearSlot,
-  Hero,
-  ItemSetDef,
-  MaterialId,
-  Quest,
-  SaveState,
-  SetId,
-  StatBlock,
+import { ITEM_SETS, rollItemInstance } from '../data/items.ts';
+import { MAX_SPELL_RANK, SPELLS } from '../data/spells.ts';
+import {
+  type Blessing,
+  type CraftingRecipe,
+  ELEMENT_ORDER,
+  type ElementId,
+  emptyCharacteristicAlloc,
+  type EnemyKind,
+  type GearItem,
+  type GearSlot,
+  type Hero,
+  type ItemSetDef,
+  type ItemStats,
+  type MaterialId,
+  type Quest,
+  type SaveState,
+  type SetId,
+  type StatBlock,
+  zeroElementStats,
 } from '../types.ts';
+
+export const MAX_HERO_LEVEL = 20;
+export const CHAR_POINTS_PER_LEVEL = 15;
+export const AUTO_HP_PER_LEVEL = 10;
+export const BONUS_SP_LEVELS = new Set([5, 10, 15, 20]);
 
 export interface ActiveSetSummary {
   activeSets: { set: ItemSetDef; count: number; has2: boolean; has4: boolean }[];
-  stats: Partial<StatBlock>;
+  stats: ItemStats;
   healBonusPct: number;
   damageBonusPct: number;
   startShield: number;
+}
+
+export function mergeItemStats(target: ItemStats, add: ItemStats): void {
+  if (add.maxHp) target.maxHp = (target.maxHp ?? 0) + add.maxHp;
+  if (add.ap) target.ap = (target.ap ?? 0) + add.ap;
+  if (add.mp) target.mp = (target.mp ?? 0) + add.mp;
+  if (add.initiative) target.initiative = (target.initiative ?? 0) + add.initiative;
+  if (add.guile) target.guile = (target.guile ?? 0) + add.guile;
+  if (add.rangeBonus) target.rangeBonus = (target.rangeBonus ?? 0) + add.rangeBonus;
+  if (add.allElem) target.allElem = (target.allElem ?? 0) + add.allElem;
+  if (add.allRes) target.allRes = (target.allRes ?? 0) + add.allRes;
+  if (add.elem) {
+    target.elem ??= {};
+    for (const el of ELEMENT_ORDER) {
+      const v = add.elem[el];
+      if (v) target.elem[el] = (target.elem[el] ?? 0) + v;
+    }
+  }
+  if (add.res) {
+    target.res ??= {};
+    for (const el of ELEMENT_ORDER) {
+      const v = add.res[el];
+      if (v) target.res[el] = (target.res[el] ?? 0) + v;
+    }
+  }
 }
 
 export function getActiveSetBonuses(hero: Hero): ActiveSetSummary {
@@ -31,18 +66,13 @@ export function getActiveSetBonuses(hero: Hero): ActiveSetSummary {
   }
 
   const activeSets: { set: ItemSetDef; count: number; has2: boolean; has4: boolean }[] = [];
-  const stats: Partial<StatBlock> = {};
+  const stats: ItemStats = {};
   let healBonusPct = 0;
   let damageBonusPct = 0;
   let startShield = 0;
 
   const applyBonus = (bonus: ItemSetDef['bonus2']) => {
-    if (bonus.stats) {
-      for (const [k, v] of Object.entries(bonus.stats)) {
-        const key = k as keyof StatBlock;
-        if (typeof v === 'number') stats[key] = (stats[key] ?? 0) + v;
-      }
-    }
+    if (bonus.stats) mergeItemStats(stats, bonus.stats);
     if (bonus.healBonusPct) healBonusPct += bonus.healBonusPct;
     if (bonus.damageBonusPct) damageBonusPct += bonus.damageBonusPct;
     if (bonus.startShield) startShield += bonus.startShield;
@@ -61,6 +91,24 @@ export function getActiveSetBonuses(hero: Hero): ActiveSetSummary {
   return { activeSets, stats, healBonusPct, damageBonusPct, startShield };
 }
 
+// --- Spell Progression (23 SP by Lv. 20) ---
+
+export function getTotalSpellPointsForLevel(level: number): number {
+  const lv = Math.max(1, Math.min(MAX_HERO_LEVEL, level));
+  let total = lv - 1;
+  for (const milestone of BONUS_SP_LEVELS) {
+    if (lv >= milestone) total += 1;
+  }
+  return total;
+}
+
+export function getUnlockedSpellIds(hero: Hero): string[] {
+  return hero.spellIds.filter((sid) => {
+    const sp = SPELLS[sid];
+    return sp ? hero.level >= sp.unlockLevel : false;
+  });
+}
+
 export function getSpentSpellPoints(hero: Hero): number {
   const ranks = hero.spellRanks ?? {};
   let spent = 0;
@@ -71,11 +119,13 @@ export function getSpentSpellPoints(hero: Hero): number {
 }
 
 export function getAvailableSpellPoints(hero: Hero): number {
-  return Math.max(0, hero.level - 1 - getSpentSpellPoints(hero));
+  return Math.max(0, getTotalSpellPointsForLevel(hero.level) - getSpentSpellPoints(hero));
 }
 
 export function upgradeHeroSpell(hero: Hero, spellId: string): boolean {
   if (!hero.spellIds.includes(spellId)) return false;
+  const sp = SPELLS[spellId];
+  if (!sp || hero.level < sp.unlockLevel) return false;
   if (getAvailableSpellPoints(hero) <= 0) return false;
   const ranks = hero.spellRanks ?? (hero.spellRanks = {});
   const cur = ranks[spellId] ?? 1;
@@ -87,6 +137,75 @@ export function upgradeHeroSpell(hero: Hero, spellId: string): boolean {
 export function resetHeroSpellRanks(hero: Hero): void {
   hero.spellRanks = {};
 }
+
+// --- Characteristic Points (15/lvl, decreasing ROI brackets) ---
+
+export function elemNextPointCost(investedPct: number): number {
+  return Math.floor(Math.max(0, investedPct) / 100) + 1;
+}
+
+export function getElemPointsSpent(investedPct: number): number {
+  let rem = Math.max(0, Math.floor(investedPct));
+  let cost = 0;
+  let tier = 1;
+  while (rem > 0) {
+    const take = Math.min(100, rem);
+    cost += take * tier;
+    rem -= take;
+    tier += 1;
+  }
+  return cost;
+}
+
+export function getSpentCharacteristicPoints(hero: Hero): number {
+  const a = hero.charPointsAlloc;
+  if (!a) return 0;
+  const elemCost = ELEMENT_ORDER.reduce((sum, el) => sum + getElemPointsSpent(a.elem[el] ?? 0), 0);
+  return a.vit + a.guile * 2 + elemCost;
+}
+
+export function getTotalCharacteristicPoints(level: number): number {
+  return Math.max(0, (Math.min(MAX_HERO_LEVEL, Math.max(1, level)) - 1) * CHAR_POINTS_PER_LEVEL);
+}
+
+export function getAvailableCharacteristicPoints(hero: Hero): number {
+  return Math.max(0, getTotalCharacteristicPoints(hero.level) - getSpentCharacteristicPoints(hero));
+}
+
+export function investCharacteristic(
+  hero: Hero,
+  stat: 'vit' | 'guile' | ElementId,
+  amount = 1,
+): number {
+  const alloc = (hero.charPointsAlloc ??= emptyCharacteristicAlloc());
+  let gained = 0;
+  for (let i = 0; i < amount; i++) {
+    const avail = getAvailableCharacteristicPoints(hero);
+    if (stat === 'vit') {
+      if (avail < 1) break;
+      alloc.vit += 1;
+      gained += 1;
+    } else if (stat === 'guile') {
+      if (avail < 2) break;
+      alloc.guile += 1;
+      gained += 1;
+    } else {
+      const cur = alloc.elem[stat] ?? 0;
+      if (cur >= 300) break;
+      const cost = elemNextPointCost(cur);
+      if (avail < cost) break;
+      alloc.elem[stat] = cur + 1;
+      gained += 1;
+    }
+  }
+  return gained;
+}
+
+export function respecCharacteristics(hero: Hero): void {
+  hero.charPointsAlloc = emptyCharacteristicAlloc();
+}
+
+// --- Material Drops & Crafting ---
 
 export function rollMaterialDrops(
   defeated: EnemyKind[],
@@ -162,7 +281,7 @@ export function craftRecipe(save: SaveState, recipe: CraftingRecipe): GearItem |
     const id = k as MaterialId;
     if (typeof req === 'number') save.materials[id] = (save.materials[id] ?? 0) - req;
   }
-  const item = getItemById(recipe.itemId);
+  const item = rollItemInstance(recipe.itemId, 'random');
   save.inventory.push(item);
   return item;
 }
@@ -178,54 +297,98 @@ export function craftRecipeBatch(save: SaveState, recipe: CraftingRecipe, qty: n
   return crafted;
 }
 
+// --- XP & Effective Stats ---
+
 export function xpForNextLevel(level: number): number {
   return 80 + (level - 1) * 55;
 }
 
+function applyItemStatsToBlock(stats: StatBlock, src: ItemStats): void {
+  if (src.maxHp) stats.maxHp += src.maxHp;
+  if (src.ap) stats.ap += src.ap;
+  if (src.mp) stats.mp += src.mp;
+  if (src.rangeBonus) stats.range += src.rangeBonus;
+  if (src.initiative) stats.initiative += src.initiative;
+  if (src.guile) stats.guile += src.guile;
+  if (src.allElem) {
+    for (const el of ELEMENT_ORDER) stats.elem[el] += src.allElem;
+  }
+  if (src.allRes) {
+    for (const el of ELEMENT_ORDER) stats.res[el] += src.allRes;
+  }
+  if (src.elem) {
+    for (const el of ELEMENT_ORDER) {
+      if (src.elem[el]) stats.elem[el] += src.elem[el];
+    }
+  }
+  if (src.res) {
+    for (const el of ELEMENT_ORDER) {
+      if (src.res[el]) stats.res[el] += src.res[el];
+    }
+  }
+}
+
 export function getEffectiveStats(hero: Hero, blessings: Blessing[] = []): StatBlock {
-  const lvlBonus = hero.level - 1;
+  const lvlBonus = Math.max(0, hero.level - 1);
+  const alloc = hero.charPointsAlloc;
+  const elem = zeroElementStats();
+  const res = zeroElementStats();
+  for (const el of ELEMENT_ORDER) {
+    elem[el] = (hero.baseStats.elem?.[el] ?? 0) + (alloc?.elem?.[el] ?? 0);
+    res[el] = hero.baseStats.res?.[el] ?? 0;
+  }
+
   const stats: StatBlock = {
-    maxHp: hero.baseStats.maxHp + lvlBonus * 14,
+    maxHp: hero.baseStats.maxHp + lvlBonus * AUTO_HP_PER_LEVEL + (alloc?.vit ?? 0) * 2,
     ap: hero.baseStats.ap,
     mp: hero.baseStats.mp,
-    physical: hero.baseStats.physical + lvlBonus * 3,
-    magical: hero.baseStats.magical + lvlBonus * 3,
-    armor: hero.baseStats.armor + lvlBonus * 2,
+    range: hero.baseStats.range ?? 0,
     initiative: hero.baseStats.initiative + lvlBonus * 2,
+    guile: (hero.baseStats.guile ?? 0) + (alloc?.guile ?? 0),
+    elem,
+    res,
   };
 
   for (const item of Object.values(hero.equipment)) {
     if (!item) continue;
-    for (const [k, v] of Object.entries(item.stats)) {
-      const key = k as keyof StatBlock;
-      if (typeof v === 'number') stats[key] += v;
-    }
+    applyItemStatsToBlock(stats, item.stats);
   }
 
   const setBonus = getActiveSetBonuses(hero);
-  for (const [k, v] of Object.entries(setBonus.stats)) {
-    const key = k as keyof StatBlock;
-    if (typeof v === 'number') stats[key] += v;
-  }
+  applyItemStatsToBlock(stats, setBonus.stats);
 
   for (const b of blessings) {
     if (b.modifier.stat && typeof b.modifier.value === 'number') {
       stats[b.modifier.stat] += b.modifier.value;
+    }
+    if (b.modifier.allElem) {
+      for (const el of ELEMENT_ORDER) stats.elem[el] += b.modifier.allElem;
+    }
+    if (b.modifier.allRes) {
+      for (const el of ELEMENT_ORDER) stats.res[el] += b.modifier.allRes;
     }
   }
 
   return stats;
 }
 
-export function grantPartyXp(party: Hero[], xpAmount: number): { heroId: string; name: string; newLevel: number }[] {
+export function grantPartyXp(
+  party: Hero[],
+  xpAmount: number,
+): { heroId: string; name: string; newLevel: number }[] {
   const levelUps: { heroId: string; name: string; newLevel: number }[] = [];
   for (const hero of party) {
+    if (hero.level >= MAX_HERO_LEVEL) {
+      hero.xp = 0;
+      continue;
+    }
     hero.xp += xpAmount;
-    while (hero.xp >= xpForNextLevel(hero.level)) {
+    while (hero.level < MAX_HERO_LEVEL && hero.xp >= xpForNextLevel(hero.level)) {
       hero.xp -= xpForNextLevel(hero.level);
       hero.level += 1;
       levelUps.push({ heroId: hero.id, name: hero.name, newLevel: hero.level });
     }
+    if (hero.level >= MAX_HERO_LEVEL) hero.xp = 0;
   }
   return levelUps;
 }
@@ -271,7 +434,7 @@ export function grantRosterXp(
 }
 
 export function equipItem(save: SaveState, heroId: string, itemIndex: number): boolean {
-  const hero = save.party.find((h) => h.id === heroId);
+  const hero = save.party.find((h) => h.id === heroId) ?? save.roster?.find((h) => h.id === heroId);
   const item = save.inventory[itemIndex];
   if (!hero || !item) return false;
 
@@ -284,18 +447,19 @@ export function equipItem(save: SaveState, heroId: string, itemIndex: number): b
 }
 
 export function unequipItem(save: SaveState, heroId: string, slot: GearSlot): boolean {
-  const hero = save.party.find((h) => h.id === heroId);
+  const hero = save.party.find((h) => h.id === heroId) ?? save.roster?.find((h) => h.id === heroId);
   if (!hero || !hero.equipment[slot]) return false;
-  save.inventory.push(hero.equipment[slot]!);
+  save.inventory.push(hero.equipment[slot]);
   delete hero.equipment[slot];
   return true;
 }
 
-export function buyShopItem(save: SaveState, item: GearItem): boolean {
-  if (save.gold < item.price) return false;
-  save.gold -= item.price;
-  save.inventory.push({ ...item, stats: { ...item.stats } });
-  return true;
+export function buyShopItem(save: SaveState, templateId: string, price: number): GearItem | null {
+  if (save.gold < price) return null;
+  save.gold -= price;
+  const rolled = rollItemInstance(templateId, 'random');
+  save.inventory.push(rolled);
+  return rolled;
 }
 
 export function sellInventoryItem(save: SaveState, itemIndex: number): number {
@@ -314,7 +478,7 @@ export function recordKillsForQuests(save: SaveState, kinds: EnemyKind[]): void 
     if (q.targetType === 'kill_any') {
       q.progress = Math.min(q.targetCount, q.progress + kinds.length);
     } else if (q.targetType === 'kill_boss') {
-      const bossKills = kinds.filter((k) => k === 'gobking').length;
+      const bossKills = kinds.filter((k) => k === 'gobking' || k === 'bog_matriarch').length;
       q.progress = Math.min(q.targetCount, q.progress + bossKills);
     }
     if (q.progress >= q.targetCount) q.completed = true;
@@ -340,7 +504,7 @@ export function turnInQuest(save: SaveState, questId: string): { quest: Quest; r
   grantRosterXp(save, q.xpReward);
   let rewardItem: GearItem | undefined;
   if (q.itemRewardId) {
-    rewardItem = getItemById(q.itemRewardId);
+    rewardItem = rollItemInstance(q.itemRewardId, 'random');
     save.inventory.push(rewardItem);
   }
   return { quest: q, rewardItem };

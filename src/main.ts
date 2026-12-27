@@ -2,22 +2,19 @@ import { SoundEngine } from './audio.ts';
 import { pickMysteryEvent } from './data/events.ts';
 import { HUB_MAPS } from './data/hubMaps.ts';
 import { CRAFTING_RECIPES, rollLootItem } from './data/items.ts';
-import { getScaledSpell } from './data/spells.ts';
+import { getScaledSpell, SPELLS } from './data/spells.ts';
 import { chooseNextAlliedSummonAction, chooseNextEnemyAction } from './engine/ai.ts';
 import {
-  calcArmorMitigationPct,
   castSpell,
   endTurn,
   getActiveUnit,
   getEnemyThreatCells,
   getReachableCellsForUnit,
   getUnitAt,
-  isHeavyLocker,
   moveUnit,
   placeOrSwapHeroInPrep,
   previewSpellEffect,
   startCombat,
-  statusLabel,
 } from './engine/combat.ts';
 import {
   calcRoomRewards,
@@ -46,9 +43,11 @@ import {
   craftRecipeBatch,
   equipItem,
   grantRosterXp,
+  investCharacteristic,
   recordDungeonClearForQuests,
   recordKillsForQuests,
   resetHeroSpellRanks,
+  respecCharacteristics,
   salvageInventoryItem,
   sellInventoryItem,
   toggleRosterHero,
@@ -65,18 +64,19 @@ import {
   type SpellVfx,
 } from './render/canvasRenderer.ts';
 import { createDefaultAnim, type UnitAnimState } from './render/sprites.ts';
-import type {
-  Blessing,
-  CombatEvent,
-  CombatState,
-  DifficultyId,
-  DungeonId,
-  ExpeditionMap,
-  GearItem,
-  GridPos,
-  MaterialId,
-  MysteryEvent,
-  SaveState,
+import {
+  type Blessing,
+  type CombatEvent,
+  type CombatState,
+  type DifficultyId,
+  type DungeonId,
+  ELEMENTS,
+  type ExpeditionMap,
+  type GearItem,
+  type GridPos,
+  type MaterialId,
+  type MysteryEvent,
+  type SaveState,
 } from './types.ts';
 import { HudView } from './ui/hud.ts';
 
@@ -128,7 +128,6 @@ class GameApp {
   private unitAnims = new Map<string, UnitAnimState>();
   private unitFlash = new Map<string, number>();
   private dyingUnits: DyingUnitVisual[] = [];
-  private combatLog: { text: string; kind: string }[] = [];
   private floatingTexts: FloatingText[] = [];
   private vfxList: SpellVfx[] = [];
   private particles: Particle[] = [];
@@ -246,11 +245,12 @@ class GameApp {
           this.refreshHud();
         }
       },
-      onBuyItem: (item) => {
-        if (buyShopItem(this.save, item)) {
+      onBuyItem: (templateId, price) => {
+        const bought = buyShopItem(this.save, templateId, price);
+        if (bought) {
           persistSave(this.save);
           this.sound.play('click');
-          this.hud.showToast(`Bought ${item.name}`);
+          this.hud.showToast(`Bought ${bought.name}`);
           this.refreshHud();
         }
       },
@@ -318,6 +318,34 @@ class GameApp {
           persistSave(this.save);
           this.sound.play('click');
           this.hud.showToast(`Reset ${hero.name}'s spell ranks.`);
+          this.refreshHud();
+        }
+      },
+      onInvestChar: (heroId, stat, amount) => {
+        if (this.mode === 'combat') return;
+        const hero = this.save.party.find((h) => h.id === heroId);
+        if (hero && investCharacteristic(hero, stat, amount) > 0) {
+          persistSave(this.save);
+          this.sound.play('click');
+          this.refreshHud();
+        }
+      },
+      onRespecChars: (heroId) => {
+        if (this.mode === 'combat') return;
+        const hero = this.save.party.find((h) => h.id === heroId);
+        if (hero) {
+          respecCharacteristics(hero);
+          persistSave(this.save);
+          this.sound.play('click');
+          this.hud.showToast(`Reset ${hero.name}'s characteristics.`);
+          this.refreshHud();
+        }
+      },
+      onReorderSpellBar: (heroId, newOrder) => {
+        const hero = this.save.party.find((h) => h.id === heroId);
+        if (hero) {
+          hero.spellBarOrder = newOrder;
+          persistSave(this.save);
           this.refreshHud();
         }
       },
@@ -459,14 +487,28 @@ class GameApp {
         this.refreshHud();
         return;
       }
-      const idx = ['1', '2', '3', '4', '5', '6'].indexOf(e.key);
-      if (idx >= 0 && this.combat.phase === 'active') {
+      const digitMatch = /^Digit([0-9])$/.exec(e.code);
+      if (digitMatch && this.combat.phase === 'active') {
+        const d = Number(digitMatch[1]);
+        const baseIdx = d === 0 ? 9 : d - 1;
+        const idx = e.shiftKey ? baseIdx + 10 : baseIdx;
         const active = getActiveUnit(this.combat);
-        if (active && active.team === 'player' && active.spellIds[idx]) {
-          const sid = active.spellIds[idx];
-          this.selectedSpellId = this.selectedSpellId === sid ? null : sid;
-          this.sound.play('click');
-          this.refreshHud();
+        if (active && active.team === 'player') {
+          const heroRef = active.heroId ? this.save.party.find((h) => h.id === active.heroId) : undefined;
+          const unlocked = active.spellIds.filter((sid) => {
+            const sp = SPELLS[sid];
+            return sp ? active.level >= sp.unlockLevel : false;
+          });
+          const custom = heroRef?.spellBarOrder ?? [];
+          const ordered = custom.length
+            ? [...custom.filter((id) => unlocked.includes(id)), ...unlocked.filter((id) => !custom.includes(id))]
+            : unlocked;
+          const sid = ordered[idx];
+          if (sid) {
+            this.selectedSpellId = this.selectedSpellId === sid ? null : sid;
+            this.sound.play('click');
+            this.refreshHud();
+          }
         }
       }
     });
@@ -478,39 +520,7 @@ class GameApp {
       return;
     }
     const u = this.combat.units.find((x) => x.id === unitId && x.alive);
-    if (!u) {
-      this.hud.setInspectUnit(null);
-      return;
-    }
-    const sh = u.shield > 0 ? ` • 🛡 ${u.shield}` : '';
-    const mit = calcArmorMitigationPct(u.armor);
-    const heavyTag = isHeavyLocker(u) ? ` • 🔒 Heavy Lock` : '';
-    const phaseTag = u.isBoss && u.bossPhase === 2 ? ` • 🔥 PHASE 2` : '';
-    const statusHtml =
-      u.statuses.length > 0
-        ? `<div class="inspect-kit">${u.statuses.map((s) => `${statusLabel(s.kind, s.value)} (${s.turnsLeft}t)`).join(' • ')}</div>`
-        : '';
-    let kitHtml = '';
-    if (u.team === 'enemy') {
-      const kit = u.spellIds
-        .map((id) => getScaledSpell(id, u.spellRanks?.[id] ?? 1))
-        .filter((s): s is NonNullable<typeof s> => Boolean(s))
-        .map((s) => {
-          const dmgEff = s.effects.find((e) => e.kind === 'damage');
-          const healEff = s.effects.find((e) => e.kind === 'heal');
-          const tag = dmgEff
-            ? `${dmgEff.amount} dmg`
-            : healEff
-              ? `+${healEff.amount} HP`
-              : `${s.apCost} AP`;
-          return `${s.name} (rng ${s.maxRange}, ${tag})`;
-        })
-        .join(' • ');
-      if (kit) kitHtml = `<div class="inspect-kit">${kit}</div>`;
-    }
-    this.hud.setInspectUnit(
-      `<div class="inspect-pill-row"><span>${u.name}${phaseTag}</span><span>❤ ${u.hp}/${u.maxHp}${sh}</span><span>⚡ ${u.ap} AP</span><span>🥾 ${u.mp} MP</span><span>🛡 ${u.armor} Armor (-${mit}%)${heavyTag}</span></div>${statusHtml}${kitHtml}`,
-    );
+    this.hud.setInspectUnit(u ?? null);
   }
 
   private openModal(fn: () => void, locked = false): void {
@@ -538,8 +548,10 @@ class GameApp {
       this.hud.renderHubBottom(hubMap);
       this.hud.renderCombatLog(null);
     } else if (this.combat) {
-      this.hud.renderCombatBottom(this.combat, this.selectedSpellId, this.enemyActing);
-      this.hud.renderCombatLog(this.combat.phase === 'active' ? this.combatLog : null);
+      const active = getActiveUnit(this.combat);
+      const heroRef = active?.heroId ? this.save.party.find((h) => h.id === active.heroId) : undefined;
+      this.hud.renderCombatBottom(this.combat, this.selectedSpellId, this.enemyActing, heroRef);
+      this.hud.renderCombatLog(this.combat.phase === 'active' ? (this.combat.logGroups ?? []) : null);
     }
   }
 
@@ -758,7 +770,6 @@ class GameApp {
     this.vfxList = [];
     this.particles = [];
     this.dyingUnits = [];
-    this.combatLog = [];
     this.hitStopTimer = 0;
     this.renderer.panX = 0;
     this.renderer.panY = 0;
@@ -797,7 +808,6 @@ class GameApp {
     this.hubWalkPath = [];
     this.hubVisualPos = { ...this.save.hubPos };
     this.dyingUnits = [];
-    this.combatLog = [];
     this.renderer.panX = 0;
     this.renderer.panY = 0;
     this.hud.setInspectUnit(null);
@@ -941,6 +951,7 @@ class GameApp {
         this.enemyActing = false;
         return;
       }
+      // oxlint-disable-next-line no-await-in-loop -- intentional sequential AI turn animation
       await sleep(420);
     }
 
@@ -1055,15 +1066,10 @@ class GameApp {
     return false;
   }
 
-  private pushLog(text: string, kind: string): void {
-    this.combatLog.unshift({ text, kind });
-    if (this.combatLog.length > 6) this.combatLog.length = 6;
-  }
-
   private processCombatEvents(events: CombatEvent[]): void {
     for (const ev of events) {
       if (ev.type === 'log') {
-        this.pushLog(ev.text, 'info');
+        // Structured log entries are already recorded inside CombatState.logGroups
       } else if (ev.type === 'spell') {
         const spell = getScaledSpell(ev.spellId);
         const casterAnim = this.unitAnims.get(ev.casterId);
@@ -1102,27 +1108,29 @@ class GameApp {
         }
         const sc = gridToScreen(ev.pos, this.renderer.iso);
         const total = ev.amount + ev.shieldAbsorbed;
-        const unitName = this.combat?.units.find((u) => u.id === ev.unitId)?.name ?? 'Unit';
+        const el =
+          ev.element ?? (ev.damageType !== 'collision' && ev.damageType !== 'poison' ? ev.damageType : undefined);
         const color =
-          ev.damageType === 'poison'
-            ? '#22c55e'
-            : ev.damageType === 'collision'
-              ? '#f39c12'
-              : ev.damageType === 'magical'
-                ? '#85c1e9'
-                : '#ff6b6b';
+          ev.damageType === 'collision'
+            ? '#f39c12'
+            : el
+              ? ELEMENTS[el].color
+              : '#22c55e';
+        const icon =
+          ev.damageType === 'collision' ? ' 💥' : el ? ` ${ELEMENTS[el].icon}` : ' ☠️';
         this.floatingTexts.push({
           x: sc.x + (Math.random() - 0.5) * 14,
           y: sc.y - 48,
-          text: ev.shieldAbsorbed > 0 ? `-${total} (${ev.shieldAbsorbed}🛡)` : `-${ev.amount}`,
+          text:
+            total === 0
+              ? `IMMUNE${icon}`
+              : ev.shieldAbsorbed > 0
+                ? `-${total}${icon} (${ev.shieldAbsorbed}🛡)`
+                : `-${ev.amount}${icon}`,
           color,
           life: 0.95,
           maxLife: 0.95,
         });
-        this.pushLog(
-          `${unitName} took ${total} ${ev.damageType} dmg${ev.shieldAbsorbed > 0 ? ` (${ev.shieldAbsorbed} blocked)` : ''}`,
-          ev.damageType === 'collision' ? 'collision' : 'damage',
-        );
         if (ev.damageType === 'collision' || total >= 24) {
           this.hitStopTimer = 0.055;
           this.shakeTimer = 0.18;
@@ -1131,20 +1139,19 @@ class GameApp {
         this.spawnParticles(sc.x, sc.y - 24, color, 9);
       } else if (ev.type === 'heal' && ev.amount > 0) {
         const sc = gridToScreen(ev.pos, this.renderer.iso);
-        const unitName = this.combat?.units.find((u) => u.id === ev.unitId)?.name ?? 'Unit';
+        const color = ev.element ? ELEMENTS[ev.element].color : '#2ecc71';
+        const icon = ev.element ? ` ${ELEMENTS[ev.element].icon}` : '';
         this.floatingTexts.push({
           x: sc.x,
           y: sc.y - 52,
-          text: `+${ev.amount}`,
-          color: '#2ecc71',
+          text: `+${ev.amount}${icon}`,
+          color,
           life: 0.95,
           maxLife: 0.95,
         });
-        this.pushLog(`${unitName} healed +${ev.amount} HP`, 'heal');
-        this.spawnParticles(sc.x, sc.y - 22, '#2ecc71', 6);
+        this.spawnParticles(sc.x, sc.y - 22, color, 6);
       } else if (ev.type === 'shield') {
         const sc = gridToScreen(ev.pos, this.renderer.iso);
-        const unitName = this.combat?.units.find((u) => u.id === ev.unitId)?.name ?? 'Unit';
         this.floatingTexts.push({
           x: sc.x,
           y: sc.y - 52,
@@ -1153,10 +1160,8 @@ class GameApp {
           life: 0.95,
           maxLife: 0.95,
         });
-        this.pushLog(`${unitName} gained +${ev.amount} shield`, 'shield');
       } else if (ev.type === 'buff') {
         const sc = gridToScreen(ev.pos, this.renderer.iso);
-        const unitName = this.combat?.units.find((u) => u.id === ev.unitId)?.name ?? 'Unit';
         this.floatingTexts.push({
           x: sc.x,
           y: sc.y - 56,
@@ -1165,7 +1170,6 @@ class GameApp {
           life: 1.0,
           maxLife: 1.0,
         });
-        this.pushLog(`${unitName} gained ${ev.label}`, 'buff');
       } else if (ev.type === 'status') {
         const sc = gridToScreen(ev.pos, this.renderer.iso);
         this.floatingTexts.push({
@@ -1228,7 +1232,6 @@ class GameApp {
         if (u) {
           const anim = this.unitAnims.get(u.id);
           this.dyingUnits.push({ unit: u, pos: { ...ev.pos }, facing: anim?.facing ?? 1, progress: 0 });
-          this.pushLog(`${u.name} defeated!`, 'death');
         }
       }
     }
@@ -1514,4 +1517,5 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
+// oxlint-disable-next-line no-new -- app self-mounts to the DOM
 new GameApp();

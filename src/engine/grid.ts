@@ -279,6 +279,43 @@ export function getAoECells(
       }
       break;
     }
+    case 'staff': {
+      // Zone Bâton (3 cells): target + 2 perpendicular flanks
+      const dx = Math.sign(targetPos.x - casterPos.x);
+      const dy = Math.sign(targetPos.y - casterPos.y);
+      raw.push(targetPos);
+      if (dx !== 0 || dy !== 0) {
+        raw.push({ x: targetPos.x - dy, y: targetPos.y + dx });
+        raw.push({ x: targetPos.x + dy, y: targetPos.y - dx });
+      }
+      break;
+    }
+    case 'hammer': {
+      // Zone Marteau (4 cells): T-shape (staff 3 + 1 tile directly behind target)
+      const dx = Math.sign(targetPos.x - casterPos.x);
+      const dy = Math.sign(targetPos.y - casterPos.y);
+      raw.push(targetPos);
+      if (dx !== 0 || dy !== 0) {
+        raw.push({ x: targetPos.x - dy, y: targetPos.y + dx });
+        raw.push({ x: targetPos.x + dy, y: targetPos.y - dx });
+        raw.push({ x: targetPos.x + dx, y: targetPos.y + dy });
+      }
+      break;
+    }
+    case 'cone': {
+      // Zone Pyramide / Estoc Brûlant (4 cells): target + 3 tiles directly behind target (NOT 5 tiles)
+      const dx = Math.sign(targetPos.x - casterPos.x);
+      const dy = Math.sign(targetPos.y - casterPos.y);
+      raw.push(targetPos);
+      if (dx !== 0 || dy !== 0) {
+        const bx = targetPos.x + dx;
+        const by = targetPos.y + dy;
+        raw.push({ x: bx, y: by });
+        raw.push({ x: bx - dy, y: by + dx });
+        raw.push({ x: bx + dy, y: by - dx });
+      }
+      break;
+    }
   }
   return raw.filter((p) => inBounds(p, width, height));
 }

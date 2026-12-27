@@ -1,8 +1,18 @@
 import { getScaledSpell, SPELLS } from '../data/spells.ts';
 import type { CombatState, CombatUnit, GridPos } from '../types.ts';
-import { canCastSpell, getActiveUnit, getReachableCellsForUnit } from './combat.ts';
+import {
+  calcElementalDamage,
+  calcElementalHeal,
+  canCastSpell,
+  getActiveUnit,
+  getBestElement,
+  getEffectiveElemPct,
+  getEffectiveRes,
+  getReachableCellsForUnit,
+  hasStatus,
+} from './combat.ts';
 import { getAoECells, getSpellRangeCells } from './grid.ts';
-import { manhattan, posKey, samePos } from './iso.ts';
+import { manhattan, samePos } from './iso.ts';
 
 export type PlannedAction =
   | { kind: 'move'; target: GridPos }
@@ -35,7 +45,6 @@ function chooseNextAiAction(
     ? opponents.find((o) => o.id === tauntStatus.sourceUnitId)
     : undefined;
 
-  // Check if any spell can be cast from current position with good value
   let bestCast: { spellId: string; target: GridPos; score: number } | null = null;
   for (const spellId of unit.spellIds) {
     const spell = getScaledSpell(spellId, unit.spellRanks?.[spellId] ?? 1) ?? SPELLS[spellId];
@@ -60,7 +69,6 @@ function chooseNextAiAction(
     return { kind: 'cast', spellId: bestCast.spellId, target: bestCast.target };
   }
 
-  // Otherwise try moving to a tile that lets us cast a spell, or get closer to taunter / nearest opponent
   if (!unit.immobile && unit.mp > 0) {
     const { cells: reachable, lock } = getReachableCellsForUnit(state, unit);
     let bestMove: { pos: GridPos; score: number } | null = null;
@@ -120,7 +128,6 @@ function chooseNextAiAction(
     }
   }
 
-  void posKey;
   return null;
 }
 
@@ -143,23 +150,40 @@ function scoreSpellCast(
       const isAlly = u.team === caster.team;
 
       if (eff.kind === 'damage' && !isAlly) {
-        const power = eff.damageType === 'magical' ? caster.magical : caster.physical;
-        const est = eff.amount + power;
+        const effRes = getEffectiveRes(u, eff.element);
+        if (effRes >= 100) {
+          // Heavily avoid immune targets unless no better option exists
+          score -= 30;
+          continue;
+        }
+        const est = calcElementalDamage(
+          eff.amount,
+          getEffectiveElemPct(caster, eff.element),
+          effRes,
+          caster.damageBonusPct,
+          hasStatus(u, 'vulnerable'),
+          caster.vulnerableExtraPct ?? 0,
+        );
         const missingRatio = 1 - u.hp / Math.max(1, u.maxHp);
-        score += eff.amount + missingRatio * 25;
+        score += est + missingRatio * 25;
         if (est >= u.hp + u.shield) score += 45;
-        else if (u.hp <= eff.amount + 12) score += 20;
+        else if (u.hp <= est + 12) score += 20;
         if (u.classId === 'healer' || u.classId === 'archer') score += 10;
         if (taunterId) {
           score += u.id === taunterId ? 80 : -40;
         }
       } else if (eff.kind === 'heal' && isAlly) {
         const missing = u.maxHp - u.hp;
-        if (missing >= 12) score += Math.min(missing, eff.amount) * 1.15;
-      } else if (eff.kind === 'shield' && eff.target === 'self') {
-        score += 10;
+        const healEl = eff.element ?? (spell.element !== 'neutral' ? spell.element : getBestElement(caster, 'light'));
+        const estHeal = calcElementalHeal(eff.amount, getEffectiveElemPct(caster, healEl), caster.healBonusPct);
+        if (missing >= 12) score += Math.min(missing, estHeal) * 1.15;
+      } else if (eff.kind === 'shield' && isAlly) {
+        if (eff.target === 'self') score += 10;
+        else if (u.shield < 12) score += 14;
+      } else if (eff.kind === 'cleanse' && isAlly && u.statuses.length > 0) {
+        score += 14;
       } else if (eff.kind === 'status' && !isAlly) {
-        score += 12;
+        score += eff.status === 'ap_drain' || eff.status === 'mp_drain' ? 16 : 12;
         if (taunterId) {
           score += u.id === taunterId ? 25 : -15;
         }

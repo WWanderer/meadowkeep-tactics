@@ -1,5 +1,16 @@
-import type { Hero } from '../types.ts';
-import { getItemById } from './items.ts';
+import { type ElementId, emptyCharacteristicAlloc, type Hero, type HeroClassId, zeroElementStats } from '../types.ts';
+import { rollItemInstance } from './items.ts';
+
+export const CLASS_ELEMENTS: Record<HeroClassId, [ElementId, ElementId, ElementId]> = {
+  brawler:   ['earth', 'fire',  'wind'],
+  archer:    ['wind',  'fire',  'water'],
+  healer:    ['light', 'water', 'wind'],
+  tank:      ['earth', 'light', 'dark'],
+  artificer: ['fire',  'earth', 'light'],
+  summoner:  ['water', 'earth', 'dark'],
+  mage:      ['fire',  'water', 'dark'],
+  martial:   ['wind',  'light', 'dark'],
+};
 
 export function createAllHeroes(): Hero[] {
   return [
@@ -15,21 +26,25 @@ export function createAllHeroes(): Hero[] {
         maxHp: 115,
         ap: 6,
         mp: 4,
-        physical: 14,
-        magical: 4,
-        armor: 14,
+        range: 0,
         initiative: 95,
+        guile: 10,
+        elem: zeroElementStats(),
+        res: zeroElementStats(),
       },
+      charPointsAlloc: emptyCharacteristicAlloc(),
       spellIds: [
-        'brawler_haymaker',
-        'brawler_shove',
-        'brawler_leap',
-        'brawler_whirlwind',
-        'brawler_sunder',
-        'brawler_rock_throw',
+        // Earth
+        'bram_haymaker', 'bram_rock_throw', 'bram_sunder', 'bram_tremor', 'bram_earthshatter',
+        // Fire
+        'bram_cinder_jab', 'bram_burning_thrust', 'bram_whirlwind', 'bram_blazing_rush', 'bram_inferno_slam',
+        // Wind
+        'bram_gust_shove', 'bram_gale_hook', 'bram_gale_sweep', 'bram_vacuum_clap', 'bram_tempest_haymaker',
+        // Neutral
+        'bram_vault_leap', 'bram_iron_guard', 'bram_battle_cry', 'bram_shoulder_swap', 'bram_unstoppable',
       ],
       equipment: {
-        weapon: getItemById('w_wood_gauntlet'),
+        weapon: rollItemInstance('w_wood_gauntlet', 'midpoint'),
       },
     },
     {
@@ -44,21 +59,25 @@ export function createAllHeroes(): Hero[] {
         maxHp: 90,
         ap: 6,
         mp: 4,
-        physical: 16,
-        magical: 6,
-        armor: 8,
+        range: 0,
         initiative: 120,
+        guile: 12,
+        elem: zeroElementStats(),
+        res: zeroElementStats(),
       },
+      charPointsAlloc: emptyCharacteristicAlloc(),
       spellIds: [
-        'archer_shot',
-        'archer_recoil',
-        'archer_volley',
-        'archer_retreat',
-        'archer_pindown',
-        'archer_magic_arrow',
+        // Wind
+        'lina_feather_shot', 'lina_retreat_shot', 'lina_gale_arrow', 'lina_tailwind_volley', 'lina_hurricane_shaft',
+        // Fire
+        'lina_spark_arrow', 'lina_flare_bolt', 'lina_sun_volley', 'lina_blaze_trap', 'lina_supernova_arrow',
+        // Water
+        'lina_frost_arrow', 'lina_pin_down', 'lina_icicle_pierce', 'lina_rime_snare', 'lina_glacial_skewer',
+        // Neutral
+        'lina_eagle_eye', 'lina_tumble', 'lina_camouflage', 'lina_grappling_hook', 'lina_sharpshooter',
       ],
       equipment: {
-        weapon: getItemById('w_ash_bow'),
+        weapon: rollItemInstance('w_ash_bow', 'midpoint'),
       },
     },
     {
@@ -73,21 +92,25 @@ export function createAllHeroes(): Hero[] {
         maxHp: 95,
         ap: 6,
         mp: 3,
-        physical: 4,
-        magical: 16,
-        armor: 10,
+        range: 0,
         initiative: 105,
+        guile: 14,
+        elem: zeroElementStats(),
+        res: zeroElementStats(),
       },
+      charPointsAlloc: emptyCharacteristicAlloc(),
       spellIds: [
-        'healer_gust',
-        'healer_bolt',
-        'healer_haste',
-        'healer_pulse',
-        'healer_timesap',
-        'healer_sanctuary_glyph',
+        // Light
+        'mila_radiant_word', 'mila_sunbeam', 'mila_bloom_pulse', 'mila_sanctuary_glyph', 'mila_dawn_chorus',
+        // Water
+        'mila_dew_bolt', 'mila_soothing_mist', 'mila_time_sap', 'mila_tidal_font', 'mila_deluge_renewal',
+        // Wind
+        'mila_zephyr_dart', 'mila_refreshing_breeze', 'mila_gale_ward', 'mila_cyclone_bell', 'mila_tempest_blessing',
+        // Neutral
+        'mila_gust_of_wind', 'mila_breeze_tonic', 'mila_aegis_veil', 'mila_rescue_swap', 'mila_guardian_angel',
       ],
       equipment: {
-        weapon: getItemById('w_clover_wand'),
+        weapon: rollItemInstance('w_clover_wand', 'midpoint'),
       },
     },
     {
@@ -102,21 +125,25 @@ export function createAllHeroes(): Hero[] {
         maxHp: 140,
         ap: 6,
         mp: 4,
-        physical: 10,
-        magical: 6,
-        armor: 26,
+        range: 0,
         initiative: 85,
+        guile: 12,
+        elem: zeroElementStats(),
+        res: zeroElementStats(),
       },
+      charPointsAlloc: emptyCharacteristicAlloc(),
       spellIds: [
-        'tank_bash',
-        'tank_charge',
-        'tank_hook',
-        'tank_roar',
-        'tank_gravity_glyph',
-        'tank_rattle',
+        // Earth
+        'orin_shield_bash', 'orin_tremor_hook', 'orin_rattle_smash', 'orin_gravity_glyph', 'orin_tectonic_crash',
+        // Light
+        'orin_crusader_strike', 'orin_radiant_lance', 'orin_consecrate', 'orin_judgment_brand', 'orin_solar_bastion',
+        // Dark
+        'orin_reaver_cleave', 'orin_dread_chain', 'orin_blood_siphon', 'orin_abyssal_roar', 'orin_doom_guillotine',
+        // Neutral
+        'orin_shield_charge', 'orin_challenging_roar', 'orin_aegis_dome', 'orin_bodyguard_swap', 'orin_iron_citadel',
       ],
       equipment: {
-        weapon: getItemById('w_oak_buckler'),
+        weapon: rollItemInstance('w_wood_gauntlet', 'midpoint'),
       },
     },
     {
@@ -131,21 +158,25 @@ export function createAllHeroes(): Hero[] {
         maxHp: 100,
         ap: 6,
         mp: 3,
-        physical: 10,
-        magical: 14,
-        armor: 12,
+        range: 0,
         initiative: 102,
+        guile: 12,
+        elem: zeroElementStats(),
+        res: zeroElementStats(),
       },
+      charPointsAlloc: emptyCharacteristicAlloc(),
       spellIds: [
-        'artificer_wrench',
-        'artificer_turret',
-        'artificer_barricade',
-        'artificer_overclock',
-        'artificer_magnet',
-        'artificer_mortar',
+        // Fire
+        'tink_slag_shot', 'tink_incendiary_bolt', 'tink_shrapnel_mortar', 'tink_blast_mine', 'tink_hellfire_barrage',
+        // Earth
+        'tink_rivet_slug', 'tink_caltrop_toss', 'tink_drill_ram', 'tink_tremor_charge', 'tink_siege_breaker',
+        // Light
+        'tink_bolt_wrench', 'tink_arc_beam', 'tink_magnetic_pull', 'tink_tesla_coil', 'tink_ion_cannon',
+        // Neutral
+        'tink_deploy_turret', 'tink_barricade', 'tink_overclock', 'tink_spring_pad', 'tink_deploy_beacon',
       ],
       equipment: {
-        weapon: getItemById('w_clover_wand'),
+        weapon: rollItemInstance('w_ember_rod', 'midpoint'),
       },
     },
     {
@@ -160,21 +191,25 @@ export function createAllHeroes(): Hero[] {
         maxHp: 95,
         ap: 6,
         mp: 3,
-        physical: 6,
-        magical: 16,
-        armor: 8,
+        range: 0,
         initiative: 108,
+        guile: 14,
+        elem: zeroElementStats(),
+        res: zeroElementStats(),
       },
+      charPointsAlloc: emptyCharacteristicAlloc(),
       spellIds: [
-        'summoner_bolt',
-        'summoner_sprite',
-        'summoner_golem',
-        'summoner_whip',
-        'summoner_link',
-        'summoner_shift',
+        // Water
+        'vesper_dew_dart', 'vesper_spirit_link', 'vesper_mist_ripple', 'vesper_tidal_tether', 'vesper_fae_monsoon',
+        // Earth
+        'vesper_thorn_lash', 'vesper_grasping_roots', 'vesper_bramble_patch', 'vesper_briar_snare', 'vesper_worldtree_wrath',
+        // Dark
+        'vesper_spirit_bolt', 'vesper_hex_whisper', 'vesper_soul_siphon', 'vesper_wailing_curse', 'vesper_phantom_requiem',
+        // Neutral
+        'vesper_summon_sprite', 'vesper_wild_whip', 'vesper_summon_golem', 'vesper_spirit_shift', 'vesper_pack_call',
       ],
       equipment: {
-        weapon: getItemById('w_clover_wand'),
+        weapon: rollItemInstance('w_brook_blade', 'midpoint'),
       },
     },
     {
@@ -189,21 +224,25 @@ export function createAllHeroes(): Hero[] {
         maxHp: 88,
         ap: 6,
         mp: 3,
-        physical: 4,
-        magical: 19,
-        armor: 6,
+        range: 0,
         initiative: 114,
+        guile: 16,
+        elem: zeroElementStats(),
+        res: zeroElementStats(),
       },
+      charPointsAlloc: emptyCharacteristicAlloc(),
       spellIds: [
-        'mage_lance',
-        'mage_nova',
-        'mage_swap',
-        'mage_spark',
-        'mage_meteor',
-        'mage_barrier',
+        // Fire
+        'lyra_ember_lance', 'lyra_cinder_bolt', 'lyra_flame_wave', 'lyra_meteor_glyph', 'lyra_cataclysm',
+        // Water
+        'lyra_ice_shard', 'lyra_snap_freeze', 'lyra_frost_nova', 'lyra_glacier_push', 'lyra_absolute_zero',
+        // Dark
+        'lyra_chain_spark', 'lyra_void_pulse', 'lyra_rift_pull', 'lyra_entropy_rune', 'lyra_singularity',
+        // Neutral
+        'lyra_arcane_swap', 'lyra_mana_barrier', 'lyra_blink', 'lyra_leyline_surge', 'lyra_prismatic_ward',
       ],
       equipment: {
-        weapon: getItemById('w_clover_wand'),
+        weapon: rollItemInstance('w_ember_rod', 'midpoint'),
       },
     },
     {
@@ -218,21 +257,25 @@ export function createAllHeroes(): Hero[] {
         maxHp: 110,
         ap: 6,
         mp: 4,
-        physical: 16,
-        magical: 6,
-        armor: 12,
+        range: 0,
         initiative: 118,
+        guile: 14,
+        elem: zeroElementStats(),
+        res: zeroElementStats(),
       },
+      charPointsAlloc: emptyCharacteristicAlloc(),
       spellIds: [
-        'martial_palm',
-        'martial_kick',
-        'martial_push',
-        'martial_pressure',
-        'martial_submission',
-        'martial_stance',
+        // Wind
+        'kael_gale_palm', 'kael_flying_kick', 'kael_dragon_push', 'kael_whirlwind_kick', 'kael_typhoon_strike',
+        // Light
+        'kael_sun_palm', 'kael_crescent_sweep', 'kael_chakra_burst', 'kael_golden_bell', 'kael_ascendant_fist',
+        // Dark
+        'kael_shadow_jab', 'kael_viper_fang', 'kael_pressure_point', 'kael_tendon_sweep', 'kael_death_touch',
+        // Neutral
+        'kael_chi_stance', 'kael_step_through', 'kael_submission', 'kael_breath_of_focus', 'kael_flowing_counter',
       ],
       equipment: {
-        weapon: getItemById('w_wood_gauntlet'),
+        weapon: rollItemInstance('w_dusk_dagger', 'midpoint'),
       },
     },
   ];

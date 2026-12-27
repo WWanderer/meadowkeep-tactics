@@ -1,7 +1,7 @@
 import type { HubMap, TileType } from '../types.ts';
 
 function makeBaseGrid(w: number, h: number): TileType[][] {
-  return Array.from({ length: h }, () => Array.from({ length: w }, () => 'floor' as TileType));
+  return Array.from({ length: h }, () => Array.from({ length: w }, () => 'floor'));
 }
 
 function createTownSquare(): HubMap {

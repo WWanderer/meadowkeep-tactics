@@ -2,22 +2,54 @@ import { BLESSINGS } from '../data/blessings.ts';
 import { DIFFICULTIES, DUNGEONS } from '../data/dungeons.ts';
 import { ENEMIES } from '../data/enemies.ts';
 import { rollLootItem } from '../data/items.ts';
-import type {
-  Blessing,
-  CombatState,
-  CombatUnit,
-  DifficultyId,
-  DungeonId,
-  EnemyKind,
-  GearItem,
-  GridPos,
-  Hero,
-  MapArchetype,
+import {
+  type Blessing,
+  type CombatState,
+  type CombatUnit,
+  type DifficultyId,
+  type DungeonId,
+  ELEMENT_ORDER,
+  type ElementStats,
+  type EnemyKind,
+  type GearItem,
+  type GridPos,
+  type GuileTier,
+  type Hero,
+  type MapArchetype,
+  type MaterialId,
+  zeroElementStats,
 } from '../types.ts';
+import { calcScaledShield } from './combat.ts';
 import { generateTacticalArena } from './mapGen.ts';
 import { getActiveSetBonuses, getEffectiveStats, rollMaterialDrops } from './progression.ts';
 
 export const TOTAL_DUNGEON_ROOMS = 5;
+
+const GUILE_GROWTH_PER_LEVEL: Record<GuileTier, number> = {
+  low: 0.5,
+  boss: 1.2,
+  specialist: 2.5,
+};
+
+export function rollEnemyRes(
+  base: number,
+  enemyLevel: number,
+  isBoss: boolean,
+  diffResBonus: number,
+  rng: () => number = Math.random,
+): number {
+  const jitter = isBoss ? 0 : Math.floor(rng() * 9) - 4; // -4..+4
+  if (base < 0) {
+    // Weaknesses ALWAYS stay negative so elemental counter-play remains rewarding
+    return Math.max(-45, Math.min(-10, base + jitter));
+  }
+  const growthPerLvl = base >= 25 ? 2.0 : 1.5;
+  return Math.round(base + (Math.max(1, enemyLevel) - 1) * growthPerLvl + diffResBonus + jitter);
+}
+
+export function calcEnemyGuile(baseGuile: number, tier: GuileTier, enemyLevel: number): number {
+  return Math.round(baseGuile + (Math.max(1, enemyLevel) - 1) * GUILE_GROWTH_PER_LEVEL[tier]);
+}
 
 function createHeroUnit(
   hero: Hero,
@@ -29,7 +61,7 @@ function createHeroUnit(
   const setBonus = getActiveSetBonuses(hero);
   let startShield = setBonus.startShield;
   let pushDamageMult = 1;
-  let rangeBonus = 0;
+  let rangeBonus = stats.range;
   let lifestealPct = 0;
   let healBonusPct = setBonus.healBonusPct;
   let damageBonusPct = setBonus.damageBonusPct;
@@ -70,6 +102,7 @@ function createHeroUnit(
     id: hero.id,
     name: hero.name,
     team: 'player',
+    level: hero.level,
     heroId: hero.id,
     classId: hero.classId,
     color: hero.color,
@@ -85,9 +118,9 @@ function createHeroUnit(
     maxAp: stats.ap,
     mp: stats.mp,
     maxMp: stats.mp,
-    physical: stats.physical,
-    magical: stats.magical,
-    armor: stats.armor,
+    elem: { ...stats.elem },
+    res: { ...stats.res },
+    guile: stats.guile,
     initiative: stats.initiative,
     rangeBonus,
     lifestealPct,
@@ -106,7 +139,7 @@ function createHeroUnit(
     lockTaxReduction,
     collisionVulnerable,
     spellIds: [...hero.spellIds],
-    spellRanks: { ...(hero.spellRanks ?? {}) },
+    spellRanks: { ...hero.spellRanks },
     cooldowns: {},
     castsThisTurn: {},
     buffs: [],
@@ -126,16 +159,41 @@ function createEnemyUnit(
 ): CombatUnit {
   const tpl = ENEMIES[kind];
   const diff = DIFFICULTIES[difficulty];
-  const levelScale = 1 + (Math.max(1, avgPartyLevel) - 1) * 0.14;
-  const depthScale = 1 + roomIndex * 0.12;
-  const hpScale = levelScale * depthScale * diff.hpMult * (isElite ? 1.25 : 1);
-  const pwrScale = levelScale * depthScale * diff.powerMult * (isElite ? 1.2 : 1);
+
+  // Explicit enemy level with Dofus-style grade variance
+  const diffLevelOffset = difficulty === 'nightmare' ? 2 : difficulty === 'heroic' ? 1 : 0;
+  const diffResBonus = difficulty === 'nightmare' ? 12 : difficulty === 'heroic' ? 5 : 0;
+  const baseLevel = Math.max(
+    1,
+    Math.round(avgPartyLevel) + Math.floor(roomIndex * 0.75) + diffLevelOffset,
+  );
+  const gradeOffset = tpl.isBoss
+    ? 1 + Math.floor(Math.random() * 2) // Boss: +1 to +2
+    : Math.floor(Math.random() * 4) - 1; // Mob/Elite: -1 to +2
+  const enemyLevel = Math.max(1, baseLevel + gradeOffset);
+
+  const hpScale = (1 + (enemyLevel - 1) * 0.16) * diff.hpMult * (isElite ? 1.25 : 1);
   const bonusAp = tpl.isBoss || isElite ? diff.eliteBossBonusAp : 0;
   const maxHp = Math.round(tpl.baseStats.maxHp * hpScale);
+
+  const elemPct = Math.round(
+    (tpl.baseElemPct + (enemyLevel - 1) * 8 * diff.powerMult) * (isElite ? 1.15 : 1),
+  );
+  const elem: ElementStats = zeroElementStats();
+  const res: ElementStats = zeroElementStats();
+  for (const el of ELEMENT_ORDER) {
+    elem[el] = elemPct;
+    res[el] = rollEnemyRes(tpl.baseRes[el], enemyLevel, Boolean(tpl.isBoss), diffResBonus);
+  }
+
+  const baseShield = tpl.isBoss ? 25 : isElite ? 15 : 0;
+
   return {
     id: `enemy_${kind}_${index}`,
     name: isElite && !tpl.isBoss ? `Elite ${tpl.name}` : tpl.name,
     team: 'enemy',
+    level: enemyLevel,
+    grade: gradeOffset,
     enemyKind: kind,
     isBoss: tpl.isBoss,
     bossPhase: tpl.isBoss ? 1 : undefined,
@@ -144,14 +202,14 @@ function createEnemyUnit(
     pos: { ...pos },
     hp: maxHp,
     maxHp,
-    shield: tpl.isBoss ? 25 : isElite ? 15 : 0,
+    shield: baseShield > 0 ? calcScaledShield(baseShield, enemyLevel) : 0,
     ap: tpl.baseStats.ap + bonusAp,
     maxAp: tpl.baseStats.ap + bonusAp,
     mp: tpl.baseStats.mp,
     maxMp: tpl.baseStats.mp,
-    physical: Math.round(tpl.baseStats.physical * pwrScale),
-    magical: Math.round(tpl.baseStats.magical * pwrScale),
-    armor: tpl.baseStats.armor,
+    elem,
+    res,
+    guile: calcEnemyGuile(tpl.baseStats.guile, tpl.guileTier, enemyLevel),
     initiative: tpl.baseStats.initiative + (index % 3) * 2,
     rangeBonus: 0,
     lifestealPct: 0,
@@ -166,8 +224,8 @@ function createEnemyUnit(
     buffs: [],
     statuses: [],
     alive: true,
-    xpReward: Math.round(tpl.xpReward * depthScale * diff.rewardMult),
-    goldReward: Math.round(tpl.goldReward * depthScale * diff.rewardMult),
+    xpReward: Math.round(tpl.xpReward * (1 + (enemyLevel - 1) * 0.1) * diff.rewardMult),
+    goldReward: Math.round(tpl.goldReward * (1 + (enemyLevel - 1) * 0.1) * diff.rewardMult),
     preferredRange: tpl.preferredRange,
   };
 }
@@ -224,7 +282,9 @@ export function generateDungeonRoom(
   return {
     roomIndex,
     totalRooms: opts?.totalRooms ?? TOTAL_DUNGEON_ROOMS,
-    roomName: opts?.roomName ?? (isBossRoom ? dungeon.bossTitle : dungeon.skirmishNames[roomIndex % dungeon.skirmishNames.length]),
+    roomName:
+      opts?.roomName ??
+      (isBossRoom ? dungeon.bossTitle : dungeon.skirmishNames[roomIndex % dungeon.skirmishNames.length]),
     isBossRoom,
     isElite,
     dungeonId,
@@ -241,6 +301,7 @@ export function generateDungeonRoom(
     phase: 'prep',
     defeatedEnemies: [],
     zones: [],
+    logGroups: [],
   };
 }
 
@@ -264,7 +325,7 @@ export interface RoomRewards {
   gold: number;
   xp: number;
   loot: GearItem | null;
-  materials: Partial<Record<import('../types.ts').MaterialId, number>>;
+  materials: Partial<Record<MaterialId, number>>;
 }
 
 export function calcRoomRewards(state: CombatState): RoomRewards {

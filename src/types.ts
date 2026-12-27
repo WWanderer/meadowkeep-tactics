@@ -9,33 +9,127 @@ export interface GridPos {
   y: number;
 }
 
-export type DamageType = 'physical' | 'magical';
-export type AoEShape = 'single' | 'cross1' | 'circle1' | 'circle2' | 'line2' | 'ring1';
+export type ElementId = 'earth' | 'wind' | 'fire' | 'water' | 'light' | 'dark';
+export type SpellElement = ElementId | 'neutral';
+export type ElementStats = Record<ElementId, number>;
+
+export const ELEMENT_ORDER: ElementId[] = ['earth', 'wind', 'fire', 'water', 'light', 'dark'];
+
+export interface ElementMeta {
+  id: ElementId;
+  name: string;
+  icon: string;
+  color: string;
+}
+
+export const ELEMENTS: Record<ElementId, ElementMeta> = {
+  earth: { id: 'earth', name: 'Earth', icon: '🪨', color: '#b45309' },
+  wind:  { id: 'wind',  name: 'Wind',  icon: '🌪️', color: '#10b981' },
+  fire:  { id: 'fire',  name: 'Fire',  icon: '🔥', color: '#ef4444' },
+  water: { id: 'water', name: 'Water', icon: '💧', color: '#0ea5e9' },
+  light: { id: 'light', name: 'Light', icon: '☀️', color: '#eab308' },
+  dark:  { id: 'dark',  name: 'Dark',  icon: '🌑', color: '#9333ea' },
+};
+
+export const NEUTRAL_META: { id: 'neutral'; name: string; icon: string; color: string } = {
+  id: 'neutral',
+  name: 'Neutral',
+  icon: '⚪',
+  color: '#64748b',
+};
+
+export function zeroElementStats(): ElementStats {
+  return { earth: 0, wind: 0, fire: 0, water: 0, light: 0, dark: 0 };
+}
+
+export type StatRange = [number, number];
+
+export type AoEShape =
+  | 'single'
+  | 'cross1'
+  | 'circle1'
+  | 'circle2'
+  | 'line2'
+  | 'ring1'
+  | 'staff'
+  | 'hammer'
+  | 'cone';
+
 export type RangeType = 'any' | 'linear' | 'diagonal' | 'star';
 export type GearSlot = 'weapon' | 'hat' | 'cloak' | 'trinket';
 export type Rarity = 'common' | 'rare' | 'epic';
-export type MaterialId = 'wool_tuft' | 'slime_gel' | 'goblin_scrap' | 'hex_totem' | 'crown_shard' | 'forge_dust' | 'bog_sludge' | 'spore_cap' | 'matriarch_heart';
+export type MaterialId =
+  | 'wool_tuft'
+  | 'slime_gel'
+  | 'goblin_scrap'
+  | 'hex_totem'
+  | 'crown_shard'
+  | 'forge_dust'
+  | 'bog_sludge'
+  | 'spore_cap'
+  | 'matriarch_heart';
 export type SetId = 'wooling' | 'slime' | 'goblin' | 'gobking' | 'bog';
-export type HeroClassId = 'brawler' | 'archer' | 'healer' | 'tank' | 'artificer' | 'summoner' | 'mage' | 'martial';
+export type HeroClassId =
+  | 'brawler'
+  | 'archer'
+  | 'healer'
+  | 'tank'
+  | 'artificer'
+  | 'summoner'
+  | 'mage'
+  | 'martial';
 export type SummonKind = 'turret' | 'sprite' | 'golem';
-export type EnemyKind = 'wooling' | 'slime' | 'goblin' | 'shaman' | 'gobking' | 'acid_spitter' | 'mire_brute' | 'spore_weaver' | 'bog_matriarch';
-export type StatusKind = 'poison' | 'vulnerable' | 'ap_drain' | 'mp_drain' | 'taunt' | 'grappled' | 'overclock_explode';
+export type EnemyKind =
+  | 'wooling'
+  | 'slime'
+  | 'goblin'
+  | 'shaman'
+  | 'gobking'
+  | 'acid_spitter'
+  | 'mire_brute'
+  | 'spore_weaver'
+  | 'bog_matriarch';
+export type GuileTier = 'low' | 'boss' | 'specialist';
+export type StatusKind =
+  | 'poison'
+  | 'vulnerable'
+  | 'ap_drain'
+  | 'mp_drain'
+  | 'taunt'
+  | 'grappled'
+  | 'overclock_explode';
 export type ZoneKind = 'glyph' | 'trap';
+
+export type BuffStat =
+  | 'ap'
+  | 'mp'
+  | 'guile'
+  | 'range'
+  | 'all_elem'
+  | 'all_res'
+  | ElementId
+  | 'res_earth'
+  | 'res_wind'
+  | 'res_fire'
+  | 'res_water'
+  | 'res_light'
+  | 'res_dark';
 
 export interface StatusEffect {
   kind: StatusKind;
   value: number;
   turnsLeft: number;
+  element?: ElementId;
   sourceUnitId?: string;
   linkedUnitId?: string;
   apHalved?: boolean;
 }
 
 export type ZoneEffect =
-  | { kind: 'damage'; amount: number; damageType: DamageType }
-  | { kind: 'heal'; amount: number }
+  | { kind: 'damage'; amount: number; element: ElementId }
+  | { kind: 'heal'; amount: number; element?: ElementId }
   | { kind: 'cleanse'; count: number }
-  | { kind: 'status'; status: StatusKind; value: number; duration: number }
+  | { kind: 'status'; status: StatusKind; value: number; duration: number; element?: ElementId }
   | { kind: 'push'; tiles: number };
 
 export interface GroundZone {
@@ -55,20 +149,79 @@ export interface StatBlock {
   maxHp: number;
   ap: number;
   mp: number;
-  physical: number;
-  magical: number;
-  armor: number;
+  range: number;
   initiative: number;
+  guile: number;
+  elem: ElementStats;
+  res: ElementStats;
+}
+
+export interface ItemStats {
+  maxHp?: number;
+  ap?: number;
+  mp?: number;
+  initiative?: number;
+  guile?: number;
+  rangeBonus?: number;
+  allElem?: number;
+  allRes?: number;
+  elem?: Partial<ElementStats>;
+  res?: Partial<ElementStats>;
+}
+
+export interface ItemStatRanges {
+  maxHp?: StatRange;
+  ap?: number;
+  mp?: number;
+  initiative?: StatRange;
+  guile?: StatRange;
+  rangeBonus?: number;
+  allElem?: StatRange;
+  allRes?: StatRange;
+  elem?: Partial<Record<ElementId, StatRange>>;
+  res?: Partial<Record<ElementId, StatRange>>;
+}
+
+export interface GearItemTemplate {
+  id: string;
+  name: string;
+  slot: GearSlot;
+  rarity: Rarity;
+  price: number;
+  statRanges: ItemStatRanges;
+  setId?: SetId;
+}
+
+export interface GearItem {
+  instanceId: string;
+  templateId: string;
+  name: string;
+  slot: GearSlot;
+  rarity: Rarity;
+  price: number;
+  stats: ItemStats;
+  setId?: SetId;
+}
+
+export interface CharacteristicAlloc {
+  vit: number;
+  guile: number;
+  elem: ElementStats;
+}
+
+export function emptyCharacteristicAlloc(): CharacteristicAlloc {
+  return { vit: 0, guile: 0, elem: zeroElementStats() };
 }
 
 export type SpellEffect =
-  | { kind: 'damage'; amount: number; damageType: DamageType; target: 'enemy' | 'any'; armorRatio?: number }
-  | { kind: 'heal'; amount: number; target: 'ally' | 'self' | 'any' | 'summon' }
+  | { kind: 'damage'; amount: number; element: ElementId; target: 'enemy' | 'any' }
+  | { kind: 'heal'; amount: number; element?: ElementId; target: 'ally' | 'self' | 'any' | 'summon' }
   | { kind: 'shield'; amount: number; target: 'ally' | 'self' | 'any' | 'summon' }
+  | { kind: 'cleanse'; count: number; target: 'ally' | 'self' | 'any' | 'summon' }
   | { kind: 'push'; tiles: number; diagonalTiles?: number; target: 'enemy' | 'any'; pushFromCenter?: boolean }
   | { kind: 'pull'; tiles: number; target: 'enemy' | 'any' }
   | { kind: 'self_push'; tiles: number; diagonalTiles?: number }
-  | { kind: 'charge'; target: 'enemy'; damageAmount: number; shieldAmount?: number }
+  | { kind: 'charge'; target: 'enemy'; damageAmount: number; element: ElementId; shieldAmount?: number }
   | { kind: 'swap'; target: 'unit' | 'ally' | 'enemy' | 'summon' }
   | { kind: 'jump_behind'; target: 'enemy'; grappleDuration: number }
   | {
@@ -78,9 +231,8 @@ export type SpellEffect =
       maxHp: number;
       ap: number;
       mp: number;
-      physical: number;
-      magical: number;
-      armor: number;
+      baseElemPct: number;
+      baseRes?: Partial<ElementStats>;
       spellIds: string[];
       color: string;
       accentColor: string;
@@ -89,15 +241,38 @@ export type SpellEffect =
       preferredRange?: 'melee' | 'ranged' | 'support';
       maxActive: number;
     }
-  | { kind: 'buff'; stat: 'ap' | 'mp' | 'physical' | 'magical' | 'armor'; amount: number; duration: number; target: 'ally' | 'self' | 'any' | 'summon' | 'non_summon_ally' }
-  | { kind: 'status'; status: StatusKind; value: number; duration: number; target: 'enemy' | 'ally' | 'self' | 'any' | 'summon' }
-  | { kind: 'place_zone'; zoneKind: ZoneKind; name: string; color: string; duration: number; triggerAoe?: AoEShape; effects: ZoneEffect[] }
+  | {
+      kind: 'buff';
+      stat: BuffStat;
+      amount: number;
+      duration: number;
+      target: 'ally' | 'self' | 'any' | 'summon' | 'non_summon_ally' | 'enemy';
+    }
+  | {
+      kind: 'status';
+      status: StatusKind;
+      value: number;
+      duration: number;
+      element?: ElementId;
+      target: 'enemy' | 'ally' | 'self' | 'any' | 'summon';
+    }
+  | {
+      kind: 'place_zone';
+      zoneKind: ZoneKind;
+      name: string;
+      color: string;
+      duration: number;
+      triggerAoe?: AoEShape;
+      effects: ZoneEffect[];
+    }
   | { kind: 'teleport' };
 
 export interface Spell {
   id: string;
   name: string;
   description: string;
+  element: SpellElement;
+  unlockLevel: number;
   apCost: number;
   minRange: number;
   maxRange: number;
@@ -113,20 +288,11 @@ export interface Spell {
   color: string;
   vfx: 'slash' | 'arrow' | 'beam' | 'shockwave' | 'shield' | 'heal' | 'leap';
   effects: SpellEffect[];
-}
-
-export interface GearItem {
-  id: string;
-  name: string;
-  slot: GearSlot;
-  rarity: Rarity;
-  price: number;
-  stats: Partial<StatBlock>;
-  setId?: SetId;
+  rank3Perk?: string;
 }
 
 export interface ItemSetBonus {
-  stats?: Partial<StatBlock>;
+  stats?: ItemStats;
   healBonusPct?: number;
   damageBonusPct?: number;
   startShield?: number;
@@ -156,14 +322,18 @@ export interface Hero {
   level: number;
   xp: number;
   baseStats: StatBlock;
+  charPointsAlloc?: CharacteristicAlloc;
   spellIds: string[];
   spellRanks?: Record<string, number>;
+  spellBarOrder?: string[];
   equipment: Partial<Record<GearSlot, GearItem>>;
 }
 
 export interface BlessingModifier {
-  stat?: keyof StatBlock;
+  stat?: 'maxHp' | 'ap' | 'mp' | 'initiative' | 'guile' | 'range';
   value?: number;
+  allElem?: number;
+  allRes?: number;
   startShield?: number;
   pushDamageMult?: number;
   rangeBonus?: number;
@@ -199,7 +369,16 @@ export interface EnemyTemplate {
   isBoss?: boolean;
   color: string;
   accentColor: string;
-  baseStats: StatBlock;
+  guileTier: GuileTier;
+  baseStats: {
+    maxHp: number;
+    ap: number;
+    mp: number;
+    initiative: number;
+    guile: number;
+  };
+  baseElemPct: number;
+  baseRes: ElementStats;
   spellIds: string[];
   xpReward: number;
   goldReward: number;
@@ -207,7 +386,7 @@ export interface EnemyTemplate {
 }
 
 export interface Buff {
-  stat: 'ap' | 'mp' | 'physical' | 'magical' | 'armor';
+  stat: BuffStat;
   amount: number;
   turnsLeft: number;
 }
@@ -216,6 +395,8 @@ export interface CombatUnit {
   id: string;
   name: string;
   team: 'player' | 'enemy';
+  level: number;
+  grade?: number;
   heroId?: string;
   classId?: HeroClassId;
   enemyKind?: EnemyKind;
@@ -236,9 +417,10 @@ export interface CombatUnit {
   maxAp: number;
   mp: number;
   maxMp: number;
-  physical: number;
-  magical: number;
-  armor: number;
+  elem: ElementStats;
+  res: ElementStats;
+  guile: number;
+  bestElement?: ElementId;
   initiative: number;
   rangeBonus: number;
   lifestealPct: number;
@@ -269,13 +451,44 @@ export interface CombatUnit {
   preferredRange?: 'melee' | 'ranged' | 'support';
 }
 
+export interface CombatLogEntry {
+  text: string;
+  color?: string;
+  icon?: string;
+  kind?: 'damage' | 'heal' | 'shield' | 'buff' | 'status' | 'drain' | 'death' | 'info' | 'system';
+}
+
+export interface CombatLogGroup {
+  id: number;
+  header: string;
+  headerKind: 'cast' | 'turn' | 'trigger' | 'phase' | 'system';
+  headerColor?: string;
+  lines: CombatLogEntry[];
+  collapsed?: boolean;
+}
+
 export type CombatEvent =
   | { type: 'move'; unitId: string; path: GridPos[] }
-  | { type: 'damage'; unitId: string; amount: number; shieldAbsorbed: number; damageType: DamageType | 'collision' | 'poison'; pos: GridPos }
-  | { type: 'heal'; unitId: string; amount: number; pos: GridPos }
+  | {
+      type: 'damage';
+      unitId: string;
+      amount: number;
+      shieldAbsorbed: number;
+      damageType: ElementId | 'collision' | 'poison';
+      element?: ElementId;
+      pos: GridPos;
+    }
+  | { type: 'heal'; unitId: string; amount: number; element?: ElementId; pos: GridPos }
   | { type: 'shield'; unitId: string; amount: number; pos: GridPos }
   | { type: 'buff'; unitId: string; label: string; pos: GridPos }
-  | { type: 'status'; unitId: string; label: string; color: string; pos: GridPos }
+  | {
+      type: 'status';
+      unitId: string;
+      label: string;
+      color: string;
+      pos: GridPos;
+      drainResult?: { stat: 'ap' | 'mp'; removed: number };
+    }
   | { type: 'zone_place'; zoneKind: ZoneKind; name: string; pos: GridPos }
   | { type: 'zone_trigger'; zoneKind: ZoneKind; name: string; pos: GridPos }
   | { type: 'tackle'; unitId: string; mpTax: number; apTax: number; pos: GridPos }
@@ -306,6 +519,7 @@ export interface CombatState {
   dungeonId?: DungeonId;
   difficulty?: DifficultyId;
   archetype?: MapArchetype;
+  logGroups?: CombatLogGroup[];
 }
 
 export interface DifficultyDef {

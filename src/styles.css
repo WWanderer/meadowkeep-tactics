@@ -1677,3 +1677,328 @@ button.danger:hover:not(:disabled) {
   color: #b91c1c;
   font-weight: 700;
 }
+
+/* =========================================================================
+   Elemental Overhaul: Hover Card, Collapsible Log, 2x10 Bar & Characteristics
+   ========================================================================= */
+
+.hover-card {
+  position: fixed;
+  top: 54px;
+  right: 14px;
+  width: 226px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: rgba(253, 246, 227, 0.96);
+  border: 1.5px solid #d4c3a3;
+  box-shadow: 0 8px 24px rgba(44, 36, 25, 0.22);
+  color: #2c2419;
+  font-size: 11.5px;
+  pointer-events: none;
+  z-index: 25;
+}
+.hc-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.hc-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.hc-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+.hc-lv {
+  font-size: 10.5px;
+  font-weight: 700;
+  background: #ede0c4;
+  border: 1px solid #d4c3a3;
+  border-radius: 6px;
+  padding: 1px 5px;
+}
+.hc-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 5px;
+  background: #fde68a;
+  color: #92400e;
+}
+.hc-badge.elite {
+  background: #fecaca;
+  color: #991b1b;
+}
+.hc-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.hc-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-weight: 600;
+}
+.hc-shield {
+  color: #0284c7;
+  margin-left: 4px;
+}
+.hc-portrait {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  background: #f5ebd2;
+  border: 1px solid #d4c3a3;
+  flex-shrink: 0;
+}
+.hc-section {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #7c6f5b;
+  text-transform: uppercase;
+  border-top: 1px solid #e2d4b7;
+  padding-top: 4px;
+  margin-top: 4px;
+  margin-bottom: 4px;
+  text-align: center;
+}
+.hc-res-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+}
+.hc-res-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 5px;
+  background: #f5ebd2;
+  border: 1px solid #e2d4b7;
+  border-radius: 6px;
+  font-size: 11px;
+}
+.hc-res-val.weak {
+  color: #dc2626;
+}
+.hc-res-val.zero {
+  color: #7c6f5b;
+  font-weight: 600;
+}
+.hc-res-val.capped {
+  color: #b45309;
+  background: #fef3c7;
+  padding: 0 3px;
+  border-radius: 4px;
+}
+.hc-res-val.high,
+.hc-res-val.immune {
+  color: #451a03;
+}
+.hc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 5px;
+}
+.hc-chip {
+  font-size: 9.5px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+}
+.hc-chip.buff {
+  background: #fef9c3;
+  border-color: #eab308;
+}
+.hc-spells {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10.5px;
+}
+.hc-spell-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+/* Collapsible Chronological Combat Log */
+.combat-log {
+  top: auto !important;
+  left: 14px !important;
+  bottom: 108px !important;
+  width: 300px !important;
+  max-height: 220px !important;
+  height: auto !important;
+  background: rgba(253, 246, 227, 0.96) !important;
+  color: #2c2419 !important;
+  border: 1.5px solid #d4c3a3 !important;
+  box-shadow: 0 8px 24px rgba(44, 36, 25, 0.18);
+  overflow: hidden;
+}
+.combat-log-head {
+  background: #ede0c4 !important;
+  color: #2c2419 !important;
+  border-bottom: 1px solid #d4c3a3;
+}
+.combat-log-body {
+  max-height: 186px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.combat-log.collapsed .combat-log-body {
+  display: none !important;
+}
+.combat-log .log-info {
+  color: #475569;
+}
+.log-group {
+  border-bottom: 1px dashed rgba(180, 160, 125, 0.35);
+  padding-bottom: 2px;
+}
+.log-group-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 11px;
+}
+.log-kind-turn .log-group-head {
+  background: rgba(212, 195, 163, 0.35);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 10.5px;
+}
+.log-group-toggle {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 3px;
+  font-size: 10px;
+  line-height: 1;
+}
+.log-group-lines {
+  padding-left: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.log-sub {
+  font-size: 10.5px;
+  line-height: 1.25;
+}
+
+/* 2x10 Combat Spell Bar */
+.spell-dock.spell-dock-2x10 {
+  display: grid !important;
+  grid-template-columns: repeat(10, 38px);
+  grid-template-rows: repeat(2, 38px);
+  gap: 4px;
+  padding: 5px;
+}
+.spell-dock-2x10 .spell-slot {
+  width: 38px !important;
+  height: 38px !important;
+  min-width: 38px !important;
+  padding: 2px !important;
+  border-color: var(--spell-accent, #c7b596);
+}
+.spell-dock-2x10 .spell-slot.empty-slot {
+  background: rgba(212, 195, 163, 0.25);
+  border: 1px dashed rgba(140, 120, 90, 0.4);
+  cursor: default;
+}
+.spell-dock-2x10 .spell-icon {
+  font-size: 17px !important;
+}
+.spell-dock-2x10 .el-dot {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.res-chip.guile {
+  background: #ede9fe;
+  color: #5b21b6;
+}
+
+/* Spell Book Element Filter Pills & Locked State */
+.spell-el-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.spell-el-pill {
+  padding: 3px 9px;
+  font-size: 11px;
+  border-radius: 999px;
+  border: 1px solid #d4c3a3;
+  background: #fdf6e3;
+  color: #2c2419;
+  cursor: pointer;
+}
+.spell-el-pill.active {
+  background: #2c2419;
+  color: #fdf6e3;
+  border-color: #2c2419;
+}
+.spell-list-row.locked {
+  opacity: 0.62;
+}
+.lock-pill {
+  font-size: 9.5px;
+  background: #e5e7eb;
+  color: #374151;
+  border-radius: 4px;
+  padding: 0 4px;
+  margin-left: 4px;
+}
+
+/* Characteristics Allocation Tab */
+.char-alloc-row {
+  gap: 8px;
+}
+.char-res-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.char-res-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 6px;
+  background: #fdf6e3;
+  border: 1px solid #d4c3a3;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.cap-tag {
+  font-size: 9px;
+  font-weight: 700;
+  color: #b45309;
+  background: #fef3c7;
+  padding: 1px 4px;
+  border-radius: 4px;
+}

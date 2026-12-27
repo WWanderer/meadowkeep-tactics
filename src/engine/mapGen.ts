@@ -12,7 +12,7 @@ export interface GeneratedArena {
 }
 
 function emptyGrid(w: number, h: number): TileType[][] {
-  return Array.from({ length: h }, () => Array.from({ length: w }, () => 'floor' as TileType));
+  return Array.from({ length: h }, () => Array.from({ length: w }, () => 'floor'));
 }
 
 function carveLine(tiles: TileType[][], from: GridPos, to: GridPos): void {

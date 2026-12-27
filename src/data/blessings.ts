@@ -42,20 +42,28 @@ export const BLESSINGS: Blessing[] = [
     modifier: { stat: 'maxHp', value: 30 },
   },
   {
-    id: 'bl_might',
-    name: 'Titan Might',
-    description: 'All heroes gain +12 Physical Power.',
-    rarity: 'common',
-    icon: '⚔️',
-    modifier: { stat: 'physical', value: 12 },
-  },
-  {
-    id: 'bl_arcana',
-    name: 'Starlight Arcana',
-    description: 'All heroes gain +12 Magical Power.',
+    id: 'bl_elemental_surge',
+    name: 'Elemental Surge',
+    description: 'All heroes gain +25% to all 6 Elements.',
     rarity: 'common',
     icon: '✨',
-    modifier: { stat: 'magical', value: 12 },
+    modifier: { allElem: 25 },
+  },
+  {
+    id: 'bl_prismatic_ward',
+    name: 'Prismatic Ward',
+    description: 'All heroes gain +12% to all Elemental Resistances (respects 50% cap).',
+    rarity: 'common',
+    icon: '💎',
+    modifier: { allRes: 12 },
+  },
+  {
+    id: 'bl_silver_tongue',
+    name: 'Silver Tongue',
+    description: 'All heroes gain +18 Guile for AP/MP removal and dodge.',
+    rarity: 'rare',
+    icon: '🎭',
+    modifier: { stat: 'guile', value: 18 },
   },
   {
     id: 'bl_lifesteal',
@@ -97,7 +105,7 @@ export const BLESSINGS: Blessing[] = [
     icon: '🏆',
     modifier: { apOnKill: 2 },
   },
-  // v6 Status & Zone Synergy Blessings
+  // Status & Zone Synergy Blessings
   {
     id: 'bl_venomcraft',
     name: 'Venomcraft',
