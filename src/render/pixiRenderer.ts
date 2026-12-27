@@ -67,6 +67,7 @@ export class PixiRenderer {
   public panY = 0;
   public iso: IsoConfig = { originX: 512, originY: 160, tileW: 56, tileH: 28 };
   public tacticalMode = false;
+  public creatureMode = false;
 
   private world = new Container();
   private envLayer = new Container();
@@ -158,6 +159,11 @@ export class PixiRenderer {
     return this.tacticalMode;
   }
 
+  public toggleCreatureMode(): boolean {
+    this.creatureMode = !this.creatureMode;
+    return this.creatureMode;
+  }
+
   public resize(): void {
     this.width = window.innerWidth;
     this.height = window.innerHeight;
@@ -170,13 +176,13 @@ export class PixiRenderer {
     const availW = Math.max(320, this.width - 120);
     const availH = Math.max(240, this.height - 260);
     const span = (gridW + gridH) / 2;
-    const baseTileW = Math.max(30, Math.min(64, Math.floor(Math.min(availW / span, (availH / span) * 2))));
+    const baseTileW = Math.max(24, Math.min(64, Math.floor(Math.min(availW / span, (availH / span) * 2))));
     const tileW = Math.round(baseTileW * this.zoom);
     const tileH = Math.round(tileW / 2);
     const totalH = (gridW + gridH) * (tileH / 2);
     this.iso = {
       originX: this.width / 2 + ((gridH - gridW) * tileW) / 4 + this.panX + shakeX,
-      originY: Math.max(82, (this.height - totalH) / 2 - 22) + this.panY + shakeY,
+      originY: Math.max(76, (this.height - totalH) / 2 - 22) + this.panY + shakeY,
       tileW,
       tileH,
     };
@@ -196,7 +202,7 @@ export class PixiRenderer {
     const roomIdx = data.mode === 'combat' && data.combat ? data.combat.roomIndex : -1;
     const dungeonId = data.mode === 'combat' ? data.combat?.dungeonId : undefined;
     const theme = pickTheme(data.mode, roomIdx, dungeonId);
-    const mapId = data.mode === 'hub' ? (data.hubMap?.id ?? 'hub') : `c:${dungeonId ?? ''}:${roomIdx}:${data.combat?.isBossRoom ? 1 : 0}`;
+    const mapId = data.mode === 'hub' ? (data.hubMap?.id ?? 'hub') : `c:${dungeonId ?? ''}:${data.combat?.archetype ?? ''}:${roomIdx}:${data.combat?.isBossRoom ? 1 : 0}`;
     const mapKey = `${mapId}:${gridW}x${gridH}:${this.iso.tileW}`;
 
     if (mapKey !== this.lastMapKey) {
@@ -292,7 +298,7 @@ export class PixiRenderer {
     const envSeed = (data.mode === 'hub' ? 9103 : 3001 + (data.combat?.roomIndex ?? 0) * 197 + (data.combat?.dungeonId === 'bramble_bog' ? 701 : 0));
     buildSurroundingEnvironment(this.envLayer, { theme, gridW: w, gridH: h, iso, seed: envSeed });
 
-    const kinds: IsoTileKind[] = ['stoneA', 'stoneB', 'pathA', 'pathB', 'mud', 'exit', 'portal'];
+    const kinds: IsoTileKind[] = ['stoneA', 'stoneB', 'pathA', 'pathB', 'mud', 'hazard', 'exit', 'portal'];
     const texMap = new Map<IsoTileKind, Texture>();
     for (const k of kinds) {
       const t = Texture.from(createIsoTileCanvas(theme, k, iso.tileW, iso.tileH));
@@ -307,8 +313,30 @@ export class PixiRenderer {
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const type = tiles[y][x];
-        if (type === 'void') continue;
         const c = gridToScreen({ x, y }, iso);
+        if (type === 'void') {
+          // Render interior chasm/fissure voids as unmistakable dark abyss pits
+          let nonVoidNeighbors = 0;
+          if (y > 0 && tiles[y - 1][x] !== 'void') nonVoidNeighbors++;
+          if (y < h - 1 && tiles[y + 1][x] !== 'void') nonVoidNeighbors++;
+          if (x > 0 && tiles[y][x - 1] !== 'void') nonVoidNeighbors++;
+          if (x < w - 1 && tiles[y][x + 1] !== 'void') nonVoidNeighbors++;
+          if (nonVoidNeighbors >= 2) {
+            const lipH = Math.round(hh * 0.34);
+            const [tx, ty, rx, ry, , , lx, ly] = diamond(c.x, c.y, hw, hh);
+            skirtGfx.poly([tx, ty, rx, ry, rx, ry + lipH, tx, ty + lipH]).fill({ color: 0x1b1524 });
+            skirtGfx.poly([tx, ty, lx, ly, lx, ly + lipH, tx, ty + lipH]).fill({ color: 0x110d18 });
+            skirtGfx
+              .poly(diamond(c.x, c.y + lipH, hw, hh))
+              .fill({ color: 0x09070f })
+              .stroke({ color: theme.propAccent, alpha: 0.28, width: 1.2 });
+          }
+          continue;
+        }
+
+        if (type === 'wall') {
+          skirtGfx.poly(diamond(c.x, c.y + 1, hw * 0.98, hh * 0.98)).fill({ color: 0x000000, alpha: 0.38 });
+        }
 
         if (type === 'water') {
           // Recessed water basin lip sitting flush inside the flat terrain
@@ -324,7 +352,7 @@ export class PixiRenderer {
           const isPlaza = isHub && data.hubMap?.id === 'town_square' && x >= 4 && x <= 7 && y >= 4 && y <= 7;
           const isPath = isHub && (((y === 5 || y === 6) && x >= 1 && x <= 10) || isPlaza);
           const kind: IsoTileKind =
-            type === 'mud' ? 'mud' : type === 'exit' ? 'exit' : type === 'portal' ? 'portal' : isPath ? ((x + y) % 2 === 0 ? 'pathA' : 'pathB') : (x + y) % 2 === 0 ? 'stoneA' : 'stoneB';
+            type === 'hazard' ? 'hazard' : type === 'mud' ? 'mud' : type === 'exit' ? 'exit' : type === 'portal' ? 'portal' : isPath ? ((x + y) % 2 === 0 ? 'pathA' : 'pathB') : (x + y) % 2 === 0 ? 'stoneA' : 'stoneB';
           const sp = new Sprite(texMap.get(kind));
           sp.anchor.set(0.5);
           sp.position.set(c.x, c.y);
@@ -525,25 +553,26 @@ export class PixiRenderer {
       const sc = gridToScreen(vp, iso);
       const flashing = (data.unitFlash.get(u.id) ?? 0) > 0;
       const anim = data.unitAnims.get(u.id) ?? createDefaultAnim(u.team === 'player' ? 1 : -1);
-      const tex = this.spriteCache.getUnitTexture(u, anim.facing, flashing);
+      const tex = this.spriteCache.getUnitTexture(u, anim.facing, flashing, this.creatureMode);
       const bob = anim.moving ? -Math.abs(Math.sin(anim.walkPhase * 2)) * 3 : Math.sin(data.time * 3.1 + vp.x) * 1.6;
       const ux = sc.x + anim.lungeX + anim.recoilX;
       const uy = sc.y + anim.lungeY + anim.recoilY + bob;
+      const drawScale = !this.creatureMode && u.isSummon ? unitScale * 0.78 : unitScale;
 
       const sp = new Sprite(tex);
       sp.anchor.set(0.5, 0.84);
       sp.position.set(ux, uy);
-      sp.scale.set(unitScale);
+      sp.scale.set(drawScale);
       if ((u.invisibleTurns ?? 0) > 0) sp.alpha = 0.42;
       sortable.push({ depth: vp.x + vp.y + 0.05, node: sp });
 
-      drawUnitHudAndStatuses(this.entityHudGfx, u, ux, uy, iso);
+      drawUnitHudAndStatuses(this.entityHudGfx, u, ux, uy, iso, this.creatureMode);
 
       if (!this.tacticalMode && this.pillars.some((pill) => isOccludedByPillar(pill.pos, u.pos))) {
         const ghost = new Sprite(tex);
         ghost.anchor.set(0.5, 0.84);
         ghost.position.set(ux, uy);
-        ghost.scale.set(unitScale);
+        ghost.scale.set(drawScale);
         ghost.alpha = 0.45;
         this.xrayLayer.addChild(ghost);
       }
@@ -551,7 +580,7 @@ export class PixiRenderer {
 
     for (const dy of data.dyingUnits) {
       const sc = gridToScreen(dy.pos, iso);
-      const sp = new Sprite(this.spriteCache.getUnitTexture(dy.unit, dy.facing, dy.progress < 0.25));
+      const sp = new Sprite(this.spriteCache.getUnitTexture(dy.unit, dy.facing, dy.progress < 0.25, this.creatureMode));
       sp.anchor.set(0.5, 0.84);
       sp.position.set(sc.x, sc.y);
       sp.scale.set(unitScale * (1 - dy.progress * 0.2));

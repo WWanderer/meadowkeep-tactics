@@ -1,8 +1,73 @@
-export type TileType = 'floor' | 'wall' | 'water' | 'mud' | 'void' | 'exit' | 'portal';
+export type TileType = 'floor' | 'wall' | 'water' | 'mud' | 'void' | 'exit' | 'portal' | 'hazard';
 
-export type DungeonId = 'wooling_hollow' | 'bramble_bog';
+export type DungeonId =
+  | 'wooling_hollow'
+  | 'bramble_bog'
+  | 'ashen_foundry'
+  | 'sunken_ossuary'
+  | 'obsidian_spire'
+  | 'moonlit_thicket'
+  | 'blighted_sanctum';
 export type DifficultyId = 'normal' | 'heroic' | 'nightmare';
-export type MapArchetype = 'open_glade' | 'twin_bridges' | 'pillar_hall' | 'central_bastion' | 'bog_islands';
+export type ArenaSilhouette =
+  | 'grand_courtyard'
+  | 'colosseum_ring'
+  | 'l_wing_ruins'
+  | 'split_canyon'
+  | 'staggered_terraces'
+  | 'hourglass_causeway'
+  | 'pillar_catacombs'
+  | 'crossroads_plaza'
+  | 'islet_archipelago';
+export type MapArchetype =
+  | ArenaSilhouette
+  | 'open_glade'
+  | 'twin_bridges'
+  | 'pillar_hall'
+  | 'central_bastion'
+  | 'bog_islands';
+
+export type BiomeHazardKind = 'briar' | 'acid' | 'slag' | 'chill' | 'fissure' | 'roots' | 'blight';
+export type BiomeTraitId =
+  | 'stampede'
+  | 'venomblood'
+  | 'tempered'
+  | 'marrow_chill'
+  | 'arcane_echo'
+  | 'shadowstep'
+  | 'zealot';
+export type MonsterArchetypeId =
+  | 'bruiser'
+  | 'skirmisher'
+  | 'sniper'
+  | 'hexer'
+  | 'locker'
+  | 'assassin'
+  | 'summoner';
+export type EliteModifierId =
+  | 'hasted'
+  | 'vampiric'
+  | 'enraging'
+  | 'plaguebearer'
+  | 'thorns'
+  | 'bulwark'
+  | 'juggernaut'
+  | 'elemental_ward'
+  | 'phase_step'
+  | 'tethering'
+  | 'volatile'
+  | 'broodmother'
+  | 'leeching_aura'
+  | 'arcane_orbit';
+export type BossMechanicId =
+  | 'glyph_conduit'
+  | 'sacrificial_link'
+  | 'elemental_resonance'
+  | 'range_ward'
+  | 'collision_crack'
+  | 'soul_totems'
+  | 'crystalline_shell'
+  | 'blood_tether';
 
 export interface GridPos {
   x: number;
@@ -447,6 +512,88 @@ export interface Blessing {
   modifier: BlessingModifier;
 }
 
+export interface BiomeThemeDef {
+  id: DungeonId;
+  name: string;
+  subtitle: string;
+  icon: string;
+  palette: {
+    ambient: string;
+    floorA: string;
+    floorB: string;
+    wall: string;
+    water: string;
+    hazard: string;
+    accent: string;
+    fog: string;
+  };
+  dominantElements: [ElementId, ElementId];
+  weakElement: ElementId;
+  hazardKind: BiomeHazardKind;
+  biomeTraitId: BiomeTraitId;
+  preferredArenas: ArenaSilhouette[];
+  archetypeWeights: Record<MonsterArchetypeId, number>;
+  namePrefixes: string[];
+  nameRoots: Record<MonsterArchetypeId, string[]>;
+  bossNames: string[];
+  dropMaterials: MaterialId[];
+}
+
+export interface MonsterArchetypeDef {
+  id: MonsterArchetypeId;
+  role: 'melee' | 'ranged' | 'support';
+  guileTier: GuileTier;
+  baseHp: number;
+  baseAp: number;
+  baseMp: number;
+  baseInitiative: number;
+  baseGuile: number;
+  baseElemPct: number;
+  baseXp: number;
+  baseGold: number;
+  mobile?: boolean;
+  heavyLocker?: boolean;
+  signatureSpellId: string;
+  modularSpellPool: string[];
+}
+
+export interface GeneratedEnemyDef extends EnemyTemplate {
+  biomeId: DungeonId;
+  archetypeId: MonsterArchetypeId;
+  element: ElementId;
+  biomeTraitId: BiomeTraitId;
+  isElite?: boolean;
+  eliteModifiers?: EliteModifierId[];
+  bossMechanicId?: BossMechanicId;
+}
+
+export interface BossMechanicState {
+  id: BossMechanicId;
+  kind: 'puzzle' | 'threshold';
+  invulnerable: boolean;
+  vulnerableTurnsLeft: number;
+  triggeredThresholds: number[];
+  // Puzzle-specific state
+  conduitPos?: GridPos;
+  unstableRunePos?: GridPos;
+  elementsHitThisRound?: string[];
+  rangeWardPhase?: 'close' | 'far';
+  crackCount?: number;
+  // Threshold-specific state
+  shellHitsLeft?: number;
+  shellHitsMax?: number;
+}
+
+export interface PendingExplosion {
+  id: string;
+  pos: GridPos;
+  cells: GridPos[];
+  damage: number;
+  element: ElementId;
+  turnsLeft: number;
+  sourceName: string;
+}
+
 export interface EnemyTemplate {
   kind: EnemyKind;
   name: string;
@@ -491,6 +638,18 @@ export interface CombatUnit {
   heavyLocker?: boolean;
   isBoss?: boolean;
   bossPhase?: 1 | 2;
+  biomeId?: DungeonId;
+  archetypeId?: MonsterArchetypeId;
+  element?: ElementId;
+  biomeTraitId?: BiomeTraitId;
+  isElite?: boolean;
+  eliteModifiers?: EliteModifierId[];
+  bossMechanic?: BossMechanicState;
+  bossAddKind?: 'link_minion' | 'soul_totem' | 'blood_tether';
+  customSpells?: Record<string, Spell>;
+  phaseStepUsedRound?: number;
+  thornsTriggeredBy?: Record<string, number>;
+  shadowstepUsedRound?: number;
   color: string;
   accentColor: string;
   pos: GridPos;
@@ -614,6 +773,8 @@ export interface CombatState {
   dungeonId?: DungeonId;
   difficulty?: DifficultyId;
   archetype?: MapArchetype;
+  biomeHazardKind?: BiomeHazardKind;
+  pendingExplosions?: PendingExplosion[];
   logGroups?: CombatLogGroup[];
 }
 

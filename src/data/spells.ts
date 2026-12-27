@@ -1,6 +1,7 @@
 import {
   type AoEShape,
   type BuffStat,
+  type CombatUnit,
   type ElementId,
   ELEMENTS,
   type RangeType,
@@ -377,9 +378,9 @@ const ALL_SPELLS: Spell[] = [
   def('artificer_ion_cannon', 'Ion Cannon', 'light', 15, 4, 2, 6, 'linear', true, 'line2', 2, 1, 'any', 'beam',
     [dmg(28, 'light'), st('ap_drain', 2, 1)], 'Piercing beam overloading targets.'),
   // Neutral
-  def('artificer_deploy_turret', 'Deploy Turret', 'neutral', 1, 3, 1, 3, 'any', false, 'single', 2, 1, 'empty', 'shockwave',
+  def('artificer_deploy_turret', 'Deploy Turret', 'neutral', 1, 3, 1, 3, 'any', false, 'single', 4, 1, 'empty', 'shockwave',
     [{
-      kind: 'summon', summonKind: 'turret', name: 'Clockwork Turret', maxHp: 55, ap: 4, mp: 0, baseElemPct: 10,
+      kind: 'summon', summonKind: 'turret', name: 'Clockwork Turret', maxHp: 72, ap: 4, mp: 0, baseElemPct: 10,
       spellIds: ['summon_turret_shot'], color: '#0d9488', accentColor: '#fef08a', immobile: true, preferredRange: 'ranged', maxActive: 2,
     }], 'Deploys an adaptive sentry matching Tink’s highest element.'),
   def('artificer_barricade', 'Barricade', 'neutral', 2, 2, 0, 4, 'any', false, 'single', 0, 2, 'ally', 'shield',
@@ -388,9 +389,9 @@ const ALL_SPELLS: Spell[] = [
     [buff('ap', 2, 1, 'ally'), buff('all_elem', 25, 1, 'ally'), st('overclock_explode', 26, 2, 'summon')], 'Boosts an ally; turrets explode after their turn.'),
   def('artificer_spring_pad', 'Spring Pad', 'neutral', 12, 2, 1, 3, 'any', false, 'single', 2, 1, 'empty', 'leap',
     [tp], 'Launches Tink to an open tile.'),
-  def('artificer_deploy_beacon', 'Deploy Beacon', 'neutral', 18, 3, 1, 3, 'any', false, 'single', 3, 1, 'empty', 'shield',
+  def('artificer_deploy_beacon', 'Deploy Beacon', 'neutral', 18, 3, 1, 3, 'any', false, 'single', 5, 1, 'empty', 'shield',
     [{
-      kind: 'summon', summonKind: 'turret', name: 'Shield Beacon', maxHp: 70, ap: 4, mp: 0, baseElemPct: 0,
+      kind: 'summon', summonKind: 'turret', name: 'Shield Beacon', maxHp: 90, ap: 4, mp: 0, baseElemPct: 0,
       spellIds: ['summon_beacon_pulse'], color: '#38bdf8', accentColor: '#fef08a', immobile: true, preferredRange: 'support', maxActive: 2,
     }], 'Deploys a beacon that shields and cleanses nearby allies.'),
 
@@ -434,16 +435,16 @@ const ALL_SPELLS: Spell[] = [
   def('summoner_phantom_requiem', 'Phantom Requiem', 'dark', 15, 4, 1, 5, 'any', false, 'cross1', 2, 1, 'any', 'shockwave',
     [dmg(26, 'dark'), st('ap_drain', 1, 1)], 'Spectral chorus weakening foes in a cross.'),
   // Neutral
-  def('summoner_summon_sprite', 'Summon Sprite', 'neutral', 1, 3, 1, 3, 'any', false, 'single', 2, 1, 'empty', 'heal',
+  def('summoner_summon_sprite', 'Summon Sprite', 'neutral', 1, 3, 1, 3, 'any', false, 'single', 4, 1, 'empty', 'heal',
     [{
-      kind: 'summon', summonKind: 'sprite', name: 'Meadow Sprite', maxHp: 45, ap: 6, mp: 4, baseElemPct: 10,
+      kind: 'summon', summonKind: 'sprite', name: 'Meadow Sprite', maxHp: 60, ap: 6, mp: 4, baseElemPct: 10,
       spellIds: ['summon_sprite_bolt', 'summon_sprite_heal'], color: '#34d399', accentColor: '#a7f3d0', preferredRange: 'support', maxActive: 2,
     }], 'Calls an adaptive spirit that attacks or heals.'),
   def('summoner_wild_whip', 'Wild Whip', 'neutral', 2, 2, 1, 5, 'any', true, 'single', 1, 1, 'ally', 'beam',
     [buff('all_elem', 30, 2, 'summon'), buff('mp', 2, 2, 'summon'), buff('all_elem', 15, 2, 'non_summon_ally')], 'Spurs summons or empowers allies.'),
-  def('summoner_summon_golem', 'Summon Golem', 'neutral', 6, 4, 1, 2, 'any', false, 'single', 3, 1, 'empty', 'shockwave',
+  def('summoner_summon_golem', 'Summon Golem', 'neutral', 6, 4, 1, 2, 'any', false, 'single', 5, 1, 'empty', 'shockwave',
     [{
-      kind: 'summon', summonKind: 'golem', name: 'Bramble Golem', maxHp: 82, ap: 6, mp: 3, baseElemPct: 10,
+      kind: 'summon', summonKind: 'golem', name: 'Bramble Golem', maxHp: 108, ap: 6, mp: 3, baseElemPct: 10,
       spellIds: ['summon_golem_bash'], color: '#6d28d9', accentColor: '#a7f3d0', heavyLocker: true, preferredRange: 'melee', maxActive: 2,
     }], 'Calls a heavy-locking adaptive golem.'),
   def('summoner_spirit_shift', 'Spirit Shift', 'neutral', 12, 2, 1, 4, 'any', false, 'single', 2, 1, 'summon', 'leap',
@@ -620,11 +621,11 @@ const ALL_SPELLS: Spell[] = [
   def('summon_beacon_pulse', 'Beacon Pulse', 'light', 1, 3, 0, 0, 'any', false, 'cross1', 0, 1, 'self', 'shield',
     [shd(16, 'ally'), cln(1, 'ally')], 'Shields and cleanses nearby allies.'),
   def('summon_sprite_bolt', 'Fey Spark', 'water', 1, 3, 1, 4, 'any', true, 'single', 0, 2, 'enemy', 'beam',
-    [dmg(12, 'water')], 'Tiny dart of woodland energy.'),
+    [dmg(15, 'water')], 'Tiny dart of woodland energy.'),
   def('summon_sprite_heal', 'Dew Whisper', 'water', 1, 3, 1, 4, 'any', false, 'single', 1, 1, 'ally', 'heal',
     [heal(14, 'water', 'ally')], 'Restores a wounded ally.'),
   def('summon_golem_bash', 'Root Slam', 'earth', 1, 3, 1, 1, 'any', true, 'single', 0, 2, 'enemy', 'slash',
-    [dmg(15, 'earth')], 'Heavy blow from thorny stone fists.'),
+    [dmg(18, 'earth')], 'Heavy blow from thorny stone fists.'),
 
   // =========================================================================
   // 9. NYX — Assassin (Dark / Earth / Wind / Neutral)
@@ -901,6 +902,90 @@ const ALL_SPELLS: Spell[] = [
     [{ kind: 'trigger_puddle', bonusReactionPct: 0.3 }], 'Force-triggers a puddle immediate tick on all occupants.', { rank3Perk: '+30% reaction bonus' }),
   def('alchemist_magnum_opus', 'Magnum Opus', 'neutral', 17, 3, 2, 5, 'any', false, 'circle1', 4, 1, 'any', 'shockwave',
     [{ kind: 'all_reactions' }], 'Triggers Scalding Steam, Solar Flare, and Elixir Mist in circle1.', { rank3Perk: 'Leaves 2t prismatic puddle' }),
+
+  // =========================================================================
+  // MODULAR ARCHETYPE ENEMY SPELLS (Re-skinned per Biome Element)
+  // =========================================================================
+  // Bruiser
+  def('mod_bruiser_slam', 'Crushing Slam', 'earth', 1, 3, 1, 1, 'any', true, 'single', 0, 2, 'enemy', 'shockwave',
+    [dmg(17, 'earth'), push(1)], 'Heavy blow that drives the target back.'),
+  def('mod_bruiser_charge', 'Battering Charge', 'earth', 1, 3, 2, 4, 'linear', true, 'single', 2, 1, 'enemy', 'leap',
+    [{ kind: 'charge', target: 'enemy', damageAmount: 16, element: 'earth', shieldAmount: 10 }], 'Closes the gap and slams into a hero.'),
+  def('mod_bruiser_cleave', 'Wide Cleave', 'earth', 1, 4, 1, 1, 'any', true, 'staff', 1, 1, 'enemy', 'slash',
+    [dmg(18, 'earth')], 'Sweeps three tiles across the front.'),
+  def('mod_bruiser_rage', 'Blood Frenzy', 'earth', 1, 2, 0, 0, 'any', false, 'single', 3, 1, 'self', 'shockwave',
+    [buff('all_elem', 25, 2, 'self'), shd(14, 'self')], 'Surges with raw aggression.'),
+
+  // Skirmisher
+  def('mod_skirm_rend', 'Flank Rend', 'wind', 1, 3, 1, 1, 'any', true, 'single', 0, 2, 'enemy', 'slash',
+    [dmg(14, 'wind'), st('vulnerable', 20, 1)], 'Swift strike that exposes armor.'),
+  def('mod_skirm_venom', 'Venom Cut', 'water', 1, 3, 1, 1, 'any', true, 'single', 1, 1, 'enemy', 'slash',
+    [dmg(11, 'water'), st('poison', 7, 2, 'enemy', 'water')], 'Quick slash coated in venom.'),
+  def('mod_skirm_vault', 'Skirmish Vault', 'wind', 1, 2, 1, 3, 'any', false, 'single', 2, 1, 'empty', 'leap',
+    [tp], 'Leaps cleanly to a flanking tile.'),
+  def('mod_skirm_hamstring', 'Ankle Slice', 'wind', 1, 2, 1, 1, 'any', true, 'single', 1, 1, 'enemy', 'slash',
+    [dmg(10, 'wind'), st('mp_drain', 1, 1)], 'Clips mobility to trap a foe.'),
+
+  // Sniper
+  def('mod_sniper_bolt', 'Piercing Shot', 'fire', 1, 3, 2, 6, 'any', true, 'single', 0, 2, 'enemy', 'arrow',
+    [dmg(15, 'fire')], 'Long-range elemental projectile.'),
+  def('mod_sniper_volley', 'Scatter Volley', 'fire', 1, 4, 2, 5, 'any', true, 'cross1', 2, 1, 'any', 'shockwave',
+    [dmg(13, 'fire')], 'Explosive shot striking a small cross.'),
+  def('mod_sniper_pushshot', 'Repelling Shot', 'wind', 1, 3, 1, 4, 'linear', true, 'single', 1, 1, 'enemy', 'arrow',
+    [dmg(11, 'wind'), push(2)], 'Shoves encroaching melee back.'),
+  def('mod_sniper_mark', 'Hunter’s Mark', 'dark', 1, 2, 2, 6, 'any', true, 'single', 2, 1, 'enemy', 'beam',
+    [st('vulnerable', 25, 2)], 'Marks a target to take +25% damage.'),
+
+  // Hexer
+  def('mod_hex_curse', 'Withering Hex', 'dark', 1, 3, 2, 5, 'any', true, 'single', 0, 2, 'enemy', 'beam',
+    [dmg(13, 'dark'), st('ap_drain', 1, 1)], 'Drains AP with a lingering curse.', { maxCastsPerTarget: 1 }),
+  def('mod_hex_mend', 'Dark Mend', 'water', 1, 3, 0, 4, 'any', false, 'single', 2, 1, 'ally', 'heal',
+    [heal(22, 'water', 'ally')], 'Restores an ally’s vitality.'),
+  def('mod_hex_ward', 'Rite of Shell', 'light', 1, 2, 0, 4, 'any', false, 'single', 2, 1, 'ally', 'shield',
+    [shd(22, 'ally')], 'Wraps an ally in a protective barrier.'),
+  def('mod_hex_glyph', 'Curse Glyph', 'dark', 1, 3, 1, 4, 'any', false, 'cross1', 3, 1, 'any', 'beam',
+    [{
+      kind: 'place_zone', zoneKind: 'glyph', name: 'Curse Glyph', color: '#9333ea', duration: 2,
+      effects: [{ kind: 'damage', amount: 11, element: 'dark' }, { kind: 'status', status: 'mp_drain', value: 1, duration: 1 }],
+    }], 'Inscribes a draining glyph.'),
+  def('mod_hex_shred', 'Frailty Pulse', 'dark', 1, 3, 1, 4, 'any', true, 'single', 2, 1, 'enemy', 'beam',
+    [dmg(10, 'dark'), buff('all_res', -15, 2, 'enemy')], 'Corrodes a hero’s elemental resistances.'),
+
+  // Locker
+  def('mod_locker_pull', 'Iron Grasp', 'earth', 1, 3, 2, 4, 'linear', true, 'single', 1, 1, 'enemy', 'beam',
+    [dmg(12, 'earth'), pull(2)], 'Drags a hero straight into melee lock.'),
+  def('mod_locker_taunt', 'Iron Challenge', 'earth', 1, 2, 0, 0, 'any', false, 'circle2', 2, 1, 'self', 'shield',
+    [st('taunt', 1, 1, 'enemy'), shd(18, 'self')], 'Forces nearby heroes to focus the locker.'),
+  def('mod_locker_bash', 'Shield Bash', 'earth', 1, 3, 1, 1, 'any', true, 'single', 0, 2, 'enemy', 'shockwave',
+    [dmg(15, 'earth'), st('mp_drain', 1, 1)], 'Heavy bash that pins enemies in place.'),
+  def('mod_locker_fortify', 'Stone Aegis', 'earth', 1, 2, 0, 0, 'any', false, 'single', 2, 1, 'self', 'shield',
+    [shd(24, 'self'), buff('all_res', 15, 2, 'self')], 'Hardens defenses on a chokepoint.'),
+
+  // Assassin
+  def('mod_assn_strike', 'Shadow Fang', 'dark', 1, 3, 1, 1, 'any', true, 'single', 0, 2, 'enemy', 'slash',
+    [dmg(20, 'dark')], 'High-burst backline strike.'),
+  def('mod_assn_blink', 'Shadow Blink', 'dark', 1, 2, 1, 4, 'any', false, 'single', 2, 1, 'empty', 'leap',
+    [tp], 'Blinks behind cover or onto the backline.'),
+  def('mod_assn_expose', 'Lethal Mark', 'dark', 1, 2, 1, 2, 'any', true, 'single', 2, 1, 'enemy', 'beam',
+    [st('vulnerable', 25, 2), dmg(9, 'dark')], 'Exposes a squishy hero before bursting.'),
+  def('mod_assn_poison', 'Rupture Blade', 'dark', 1, 3, 1, 1, 'any', true, 'single', 1, 1, 'enemy', 'slash',
+    [dmg(13, 'dark'), st('poison', 8, 2, 'enemy', 'dark')], 'Leaves a deep venomous wound.'),
+
+  // Summoner
+  def('mod_sum_spawn', 'Raise Minion', 'dark', 1, 4, 1, 3, 'any', false, 'single', 3, 1, 'empty', 'shockwave',
+    [{
+      kind: 'summon', summonKind: 'sprite', name: 'Biome Thrall', maxHp: 28, ap: 6, mp: 3, baseElemPct: 10,
+      spellIds: ['enemy_headbutt'], color: '#64748b', accentColor: '#cbd5e1', preferredRange: 'melee', maxActive: 2,
+    }], 'Calls forth a minor thrall to overwhelm foes.'),
+  def('mod_sum_rally', 'War Chorus', 'light', 1, 3, 0, 0, 'any', false, 'circle2', 2, 1, 'self', 'heal',
+    [buff('all_elem', 20, 2, 'ally'), shd(12, 'ally')], 'Empowers nearby allies.'),
+  def('mod_sum_bolt', 'Spirit Bolt', 'dark', 1, 3, 2, 5, 'any', true, 'single', 0, 2, 'enemy', 'beam',
+    [dmg(13, 'dark')], 'Ranged bolt of ambient energy.'),
+  def('mod_sum_totem', 'Warding Totem', 'light', 1, 3, 1, 3, 'any', false, 'single', 3, 1, 'empty', 'shield',
+    [{
+      kind: 'summon', summonKind: 'turret', name: 'Rune Totem', maxHp: 24, ap: 4, mp: 0, baseElemPct: 5,
+      spellIds: ['summon_beacon_pulse'], color: '#94a3b8', accentColor: '#facc15', immobile: true, preferredRange: 'support', maxActive: 1,
+    }], 'Places an immobile totem that shields allies.'),
 ];
 
 export const SPELLS: Record<string, Spell> = Object.fromEntries(ALL_SPELLS.map((s) => [s.id, s]));
@@ -990,4 +1075,9 @@ export function getScaledSpell(spellId: string, rank = 1): Spell | undefined {
     maxRange: perk === '+1 Range' ? base.maxRange + 1 : base.maxRange,
     effects,
   };
+}
+
+export function getUnitSpell(unit: CombatUnit | undefined, spellId: string): Spell | undefined {
+  if (unit?.customSpells?.[spellId]) return unit.customSpells[spellId];
+  return getScaledSpell(spellId, unit?.spellRanks?.[spellId] ?? 1);
 }

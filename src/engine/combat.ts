@@ -1,4 +1,4 @@
-import { getScaledSpell, SPELLS } from '../data/spells.ts';
+import { getUnitSpell, SPELLS } from '../data/spells.ts';
 import {
   type BuffStat,
   type CombatEvent,
@@ -25,6 +25,20 @@ import {
   isWalkableTile,
 } from './grid.ts';
 import { inBounds, manhattan, posKey, samePos } from './iso.ts';
+import {
+  breakBossInvulnerability,
+  checkBossAddDeathMechanic,
+  checkBossMechanicTileTrigger,
+  checkBossThresholdTriggers,
+  hasEliteMod,
+  initBossMechanicAtCombatStart,
+  isImmuneToDisplacement,
+  onBossHitUnlockCheck,
+  onBossTurnStartMechanic,
+  queueVolatileExplosion,
+  spawnBroodmotherFodder,
+  tryPhaseStep,
+} from './proceduralCombat.ts';
 
 let nextZoneSeq = 1;
 let nextSummonSeq = 1;
@@ -269,7 +283,14 @@ export function getEffectiveElemPct(unit: CombatUnit, element: ElementId): numbe
   const buffSum = unit.buffs
     .filter((b) => b.stat === element || b.stat === 'all_elem')
     .reduce((sum, b) => sum + b.amount, 0);
-  return Math.max(0, (unit.elem?.[element] ?? 0) + buffSum);
+  let bonus = 0;
+  if (unit.biomeTraitId === 'arcane_echo') bonus += 10;
+  if (unit.biomeTraitId === 'zealot' && unit.hp < unit.maxHp * 0.5) bonus += 15;
+  if (hasEliteMod(unit, 'enraging')) {
+    const missingPct = Math.max(0, 1 - unit.hp / Math.max(1, unit.maxHp));
+    bonus += Math.floor(missingPct / 0.2) * 10;
+  }
+  return Math.max(0, (unit.elem?.[element] ?? 0) + buffSum + bonus);
 }
 
 export function getEffectiveRangeBonus(unit: CombatUnit): number {
@@ -604,6 +625,14 @@ export function getLockPenalty(state: CombatState, unit: CombatUnit): LockPenalt
     if (mpTax > 0) mpTax = Math.max(0, mpTax - reduction);
     if (apTax > 0) apTax = Math.max(0, apTax - reduction);
   }
+  if (
+    state.biomeHazardKind === 'roots' &&
+    state.tiles[unit.pos.y]?.[unit.pos.x] === 'hazard' &&
+    (mpTax > 0 || apTax > 0)
+  ) {
+    mpTax += 1;
+    apTax += 1;
+  }
   return { mpTax, apTax, lockedByHeavy };
 }
 
@@ -622,7 +651,7 @@ export function getReachableCellsForUnit(
     return { cells: new Map(), lock };
   }
   const blocked = buildOccupiedSet(state.units, unit.id);
-  const cells = getReachableCells(unit.pos, unit.mp - lock.mpTax, state.tiles, blocked);
+  const cells = getReachableCells(unit.pos, unit.mp - lock.mpTax, state.tiles, blocked, state.biomeHazardKind);
   return { cells, lock };
 }
 
@@ -785,9 +814,32 @@ export function applyDamageToUnit(
   damageType: ElementId | 'collision' | 'poison',
   events: CombatEvent[],
   element?: ElementId,
+  attacker?: CombatUnit,
   isCrit?: boolean,
 ): { hpLost: number; killed: boolean } {
   if (!unit.alive) return { hpLost: 0, killed: false };
+  if (unit.bossMechanic?.invulnerable) {
+    onBossHitUnlockCheck(unit, attacker, damageType, events);
+    if (unit.bossMechanic.invulnerable) {
+      events.push({
+        type: 'damage',
+        unitId: unit.id,
+        amount: 0,
+        shieldAbsorbed: 0,
+        damageType,
+        element,
+        pos: { ...unit.pos },
+      });
+      events.push({
+        type: 'status',
+        unitId: unit.id,
+        label: 'INVULNERABLE',
+        color: '#facc15',
+        pos: { ...unit.pos },
+      });
+      return { hpLost: 0, killed: false };
+    }
+  }
   if (amount <= 0) {
     events.push({
       type: 'damage',
@@ -842,6 +894,84 @@ export function applyDamageToUnit(
   return { hpLost, killed };
 }
 
+function handleUnitDeathEffects(
+  state: CombatState,
+  victim: CombatUnit,
+  events: CombatEvent[],
+  killedByPush = false,
+): void {
+  clearGrappleLink(state, victim);
+  cleanupOwnerSummons(state, victim.id, events);
+  if (victim.team === 'enemy' && victim.enemyKind) {
+    state.defeatedEnemies.push(victim.enemyKind);
+  }
+  checkBossAddDeathMechanic(state, victim, events);
+  if (hasEliteMod(victim, 'broodmother')) {
+    spawnBroodmotherFodder(state, victim, events);
+  }
+  if (hasEliteMod(victim, 'volatile')) {
+    queueVolatileExplosion(state, victim, killedByPush, (cells, dmg, el, label) => {
+      events.push({ type: 'log', text: `💥 ${label}` });
+      for (const p of cells) {
+        const hit = getUnitAt(state, p);
+        if (!hit || !hit.alive) continue;
+        const r = applyDamageToUnit(hit, dmg, el, events, el);
+        if (r.killed) handleUnitDeathEffects(state, hit, events, false);
+        else maybeTriggerBossPhase2(state, hit, events);
+      }
+    });
+  }
+}
+
+function applyTileHazardEnter(
+  state: CombatState,
+  unit: CombatUnit,
+  events: CombatEvent[],
+): void {
+  if (!unit.alive) return;
+  const tile = state.tiles[unit.pos.y]?.[unit.pos.x];
+  if (tile !== 'hazard') return;
+  if (state.biomeHazardKind === 'acid') {
+    const dmg = Math.max(4, Math.round(unit.maxHp * 0.06));
+    const r = applyDamageToUnit(unit, dmg, 'poison', events, 'water');
+    if (r.killed) handleUnitDeathEffects(state, unit, events, false);
+    else addStatus(unit, 'poison', Math.max(4, Math.round(dmg * 0.8)), 1, { element: 'water' });
+  } else if (state.biomeHazardKind === 'chill') {
+    addStatus(unit, 'mp_drain', 1, 1);
+    events.push({
+      type: 'status',
+      unitId: unit.id,
+      label: '-1 MP',
+      color: statusColor('mp_drain'),
+      pos: { ...unit.pos },
+    });
+  }
+}
+
+function applyTileHazardEndTurn(
+  state: CombatState,
+  unit: CombatUnit,
+  events: CombatEvent[],
+): void {
+  if (!unit.alive) return;
+  const tile = state.tiles[unit.pos.y]?.[unit.pos.x];
+  if (tile !== 'hazard') return;
+  if (state.biomeHazardKind === 'slag') {
+    const dmg = Math.max(6, Math.round(unit.maxHp * 0.08));
+    const r = applyDamageToUnit(unit, dmg, 'fire', events, 'fire');
+    if (r.killed) handleUnitDeathEffects(state, unit, events, false);
+  } else if (state.biomeHazardKind === 'blight') {
+    addStatus(unit, 'vulnerable', 20, 1);
+    events.push({
+      type: 'status',
+      unitId: unit.id,
+      label: statusLabel('vulnerable', 20),
+      color: statusColor('vulnerable'),
+      pos: { ...unit.pos },
+    });
+  }
+}
+
 export function placeOrSwapHeroInPrep(state: CombatState, heroUnitId: string, targetPos: GridPos): boolean {
   if (state.phase !== 'prep') return false;
   const isPrep = state.prepTiles.some((p) => samePos(p, targetPos));
@@ -873,7 +1003,10 @@ export function startCombat(state: CombatState): CombatEvent[] {
     .sort((a, b) => b.initiative - a.initiative || (a.team === 'player' ? -1 : 1))
     .map((u) => u.id);
   state.activeIndex = 0;
-  return beginActiveUnitTurn(state);
+  const initEvents: CombatEvent[] = [];
+  initBossMechanicAtCombatStart(state, initEvents);
+  const turnEvents = beginActiveUnitTurn(state);
+  return [...initEvents, ...turnEvents];
 }
 
 function applyZoneEffectsToUnit(
@@ -1291,6 +1424,33 @@ export function beginActiveUnitTurn(state: CombatState): CombatEvent[] {
     events.push({ type: 'heal', unitId: unit.id, amount: healed, pos: { ...unit.pos } });
   }
 
+  // Biome trait: Stampede (+1 MP on round 1)
+  if (unit.biomeTraitId === 'stampede' && state.round === 1) {
+    unit.mp += 1;
+  }
+
+  // Elite modifier: Bulwark (+18% maxHp shield on turn start)
+  if (hasEliteMod(unit, 'bulwark')) {
+    const sh = Math.max(1, Math.round(unit.maxHp * 0.18));
+    unit.shield += sh;
+    events.push({ type: 'shield', unitId: unit.id, amount: sh, pos: { ...unit.pos } });
+  }
+
+  // Elite modifier: Tethering (pull nearest hero within 4 tiles by 1)
+  if (hasEliteMod(unit, 'tethering')) {
+    const heroes = state.units
+      .filter((u) => u.alive && u.team !== unit.team && manhattan(u.pos, unit.pos) <= 4 && manhattan(u.pos, unit.pos) >= 2)
+      .sort((a, b) => manhattan(a.pos, unit.pos) - manhattan(b.pos, unit.pos));
+    if (heroes[0]) {
+      applyForcedMove(state, unit, heroes[0], 1, true, events);
+    }
+  }
+
+  // Boss mechanic turn-start update
+  if (unit.isBoss && unit.bossMechanic) {
+    onBossTurnStartMechanic(state, unit, events);
+  }
+
   events.unshift({ type: 'log', text: `${unit.name}'s turn (${unit.ap} AP, ${unit.mp} MP)` });
   appendEventsToLogGroups(state, events);
   return events;
@@ -1311,6 +1471,70 @@ export function endTurn(state: CombatState): CombatEvent[] {
   if (state.phase !== 'active') return preEvents;
 
   const ending = getActiveUnit(state);
+  if (ending && ending.alive) {
+    // Pending volatile explosions tick at end of each turn
+    if (state.pendingExplosions && state.pendingExplosions.length > 0) {
+      const remaining = [];
+      for (const exp of state.pendingExplosions) {
+        exp.turnsLeft -= 1;
+        if (exp.turnsLeft <= 0) {
+          preEvents.push({ type: 'log', text: `💥 ${exp.sourceName}'s Volatile core erupts!` });
+          for (const p of exp.cells) {
+            const victim = getUnitAt(state, p);
+            if (!victim || !victim.alive) continue;
+            const res = applyDamageToUnit(victim, exp.damage, exp.element, preEvents, exp.element);
+            if (res.killed) handleUnitDeathEffects(state, victim, preEvents, false);
+            else maybeTriggerBossPhase2(state, victim, preEvents);
+          }
+        } else {
+          remaining.push(exp);
+        }
+      }
+      state.pendingExplosions = remaining;
+    }
+
+    // Biome hazard end-turn effect (slag / blight)
+    applyTileHazardEndTurn(state, ending, preEvents);
+
+    // Elite modifier: Leeching Aura (heroes ending turn within 2 tiles lose 1 AP)
+    if (ending.team === 'player') {
+      const leecher = state.units.find(
+        (u) => u.alive && u.team === 'enemy' && hasEliteMod(u, 'leeching_aura') && manhattan(u.pos, ending.pos) <= 2,
+      );
+      if (leecher) {
+        addStatus(ending, 'ap_drain', 1, 1);
+        preEvents.push({
+          type: 'status',
+          unitId: ending.id,
+          label: '-1 AP (Aura)',
+          color: statusColor('ap_drain'),
+          pos: { ...ending.pos },
+        });
+      }
+    }
+
+    // Elite modifier: Arcane Orbit (drops 1t telegraphed glyph under a random hero)
+    if (ending.team === 'enemy' && hasEliteMod(ending, 'arcane_orbit')) {
+      const heroes = state.units.filter((u) => u.alive && u.team === 'player');
+      if (heroes.length > 0) {
+        const pick = heroes[Math.floor(Math.random() * heroes.length)];
+        const el: ElementId = ending.element ?? 'dark';
+        state.zones.push({
+          id: `zone_${nextZoneSeq++}`,
+          kind: 'glyph',
+          name: 'Arcane Orbit',
+          ownerId: ending.id,
+          ownerTeam: 'enemy',
+          color: '#eab308',
+          cells: [{ ...pick.pos }],
+          turnsLeft: 1,
+          effects: [{ kind: 'damage', amount: 14, element: el }],
+        });
+        preEvents.push({ type: 'zone_place', zoneKind: 'glyph', name: 'Arcane Orbit', pos: { ...pick.pos } });
+      }
+    }
+  }
+
   if (ending && ending.alive && ending.isSummon) {
     const boom = ending.statuses.find((s) => s.kind === 'overclock_explode');
     if (boom) {
@@ -1405,12 +1629,14 @@ export function moveUnit(state: CombatState, unitId: string, target: GridPos): {
       events.push({ type: 'buff', unitId: hidden.id, label: 'Revealed!', pos: { ...hidden.pos } });
       break;
     }
-    const stepCost = getTileMoveCost(state.tiles[step.y][step.x]);
+    const stepCost = getTileMoveCost(state.tiles[step.y][step.x], state.biomeHazardKind);
     updateFacing(unit, step);
     unit.pos = { ...step };
     syncCarriedPos(state, unit);
     unit.mp = Math.max(0, unit.mp - stepCost);
     traversed.push(step);
+    if (unit.isBoss) checkBossMechanicTileTrigger(state, unit, events);
+    applyTileHazardEnter(state, unit, events);
     if (triggerTrapAt(state, unit, step, events)) {
       break;
     }
@@ -1575,6 +1801,35 @@ function getPushDirection(from: GridPos, to: GridPos, pull: boolean, allowDiagon
   return pull ? { x: -sx, y: -sy } : { x: sx, y: sy };
 }
 
+type StepBlockResult =
+  | { blocked: false }
+  | { blocked: true; pos: GridPos; unit?: CombatUnit };
+
+function findStepBlocker(
+  state: CombatState,
+  cur: GridPos,
+  dir: GridPos,
+  ignoreUnitId: string,
+): StepBlockResult {
+  const checks: GridPos[] = [];
+  if (dir.x !== 0 && dir.y !== 0) {
+    checks.push({ x: cur.x + dir.x, y: cur.y });
+    checks.push({ x: cur.x, y: cur.y + dir.y });
+  }
+  checks.push({ x: cur.x + dir.x, y: cur.y + dir.y });
+
+  for (const p of checks) {
+    if (!inBounds(p, state.width, state.height) || !isWalkableTile(state.tiles[p.y][p.x])) {
+      return { blocked: true, pos: p };
+    }
+    const unit = state.units.find((u) => u.alive && u.id !== ignoreUnitId && samePos(u.pos, p));
+    if (unit) {
+      return { blocked: true, pos: p, unit };
+    }
+  }
+  return { blocked: false };
+}
+
 export function applyForcedMove(
   state: CombatState,
   caster: CombatUnit,
@@ -1585,7 +1840,14 @@ export function applyForcedMove(
   options?: { allowDiagonal?: boolean; originPos?: GridPos; chainDepth?: number; chainCount?: number },
 ): void {
   if (!target.alive || steps <= 0) return;
-  if (target.immobile || target.carriedById || hasStatus(target, 'grappled') || hasStatus(target, 'push_immune')) return;
+  if (isImmuneToDisplacement(target) || target.carriedById || hasStatus(target, 'grappled') || hasStatus(target, 'push_immune')) return;
+
+  let actualSteps = steps;
+  if (target.biomeTraitId === 'shadowstep' && target.shadowstepUsedRound !== state.round) {
+    actualSteps = Math.max(0, actualSteps - 1);
+    target.shadowstepUsedRound = state.round;
+  }
+  if (actualSteps <= 0) return;
   const origin = options?.originPos ?? caster.pos;
   const chainDepth = options?.chainDepth ?? 0;
   const chainCount = options?.chainCount ?? 0;
@@ -1593,94 +1855,122 @@ export function applyForcedMove(
   if (dir.x === 0 && dir.y === 0) return;
 
   const startPos = { ...target.pos };
-  let remaining = steps;
+  let remaining = actualSteps;
   let collided = false;
+  let collidedUnit = false;
+  let wallCollisionPos: GridPos | null = null;
 
-  for (let i = 0; i < steps; i++) {
-    const next: GridPos = { x: target.pos.x + dir.x, y: target.pos.y + dir.y };
-    if (!inBounds(next, state.width, state.height) || !isWalkableTile(state.tiles[next.y][next.x])) {
+  for (let i = 0; i < actualSteps; i++) {
+    const stepBlock = findStepBlocker(state, target.pos, dir, target.id);
+    if (stepBlock.blocked) {
       collided = true;
-      break;
-    }
-    const blocker = getUnitAt(state, next);
-    if (blocker) {
-      collided = true;
-      const colDmg = calcCollisionDamage(
-        remaining,
-        caster.level,
-        caster.pushDamageMult,
-        hasStatus(target, 'vulnerable'),
-        caster.vulnerableExtraPct ?? 0,
-      );
-      const blockerDmg = Math.max(
-        1,
-        Math.round(
-          calcCollisionDamage(
-            remaining,
-            caster.level,
-            caster.pushDamageMult,
-            hasStatus(blocker, 'vulnerable'),
-            caster.vulnerableExtraPct ?? 0,
-          ) * 0.5,
-        ),
-      );
-      const r1 = applyDamageToUnit(target, colDmg, 'collision', events);
-      const r2 = applyDamageToUnit(blocker, blockerDmg, 'collision', events);
-      if (r1.killed && target.team === 'enemy' && target.enemyKind) {
-        state.defeatedEnemies.push(target.enemyKind);
-        triggerPoisonContagionOnDeath(state, target, events);
-      } else maybeTriggerBossPhase2(state, target, events);
-      if (r2.killed && blocker.team === 'enemy' && blocker.enemyKind) {
-        state.defeatedEnemies.push(blocker.enemyKind);
-        triggerPoisonContagionOnDeath(state, blocker, events);
-      } else maybeTriggerBossPhase2(state, blocker, events);
-      if (caster.collisionVulnerable && target.alive) {
-        addStatus(target, 'vulnerable', 25, 1);
-        events.push({
-          type: 'status',
-          unitId: target.id,
-          label: statusLabel('vulnerable', 25),
-          color: statusColor('vulnerable'),
-          pos: { ...target.pos },
-        });
+      if (stepBlock.unit) {
+        collidedUnit = true;
+        const blocker = stepBlock.unit;
+        const colDmg = calcCollisionDamage(
+          remaining,
+          caster.level,
+          caster.pushDamageMult,
+          hasStatus(target, 'vulnerable'),
+          caster.vulnerableExtraPct ?? 0,
+        );
+        const blockerDmg = Math.max(
+          1,
+          Math.round(
+            calcCollisionDamage(
+              remaining,
+              caster.level,
+              caster.pushDamageMult,
+              hasStatus(blocker, 'vulnerable'),
+              caster.vulnerableExtraPct ?? 0,
+            ) * 0.5,
+          ),
+        );
+        const r1 = applyDamageToUnit(target, colDmg, 'collision', events, undefined, caster);
+        const r2 = applyDamageToUnit(blocker, blockerDmg, 'collision', events, undefined, caster);
+        if (r1.killed) {
+          releaseCarriedOnDeath(state, target);
+          triggerPoisonContagionOnDeath(state, target, events);
+          handleUnitDeathEffects(state, target, events, true);
+        } else {
+          checkBossThresholdTriggers(state, target, events);
+          maybeTriggerBossPhase2(state, target, events);
+        }
+        if (r2.killed) {
+          releaseCarriedOnDeath(state, blocker);
+          triggerPoisonContagionOnDeath(state, blocker, events);
+          handleUnitDeathEffects(state, blocker, events, true);
+        } else {
+          checkBossThresholdTriggers(state, blocker, events);
+          maybeTriggerBossPhase2(state, blocker, events);
+        }
+        if (caster.collisionVulnerable && target.alive) {
+          addStatus(target, 'vulnerable', 25, 1);
+          events.push({
+            type: 'status',
+            unitId: target.id,
+            label: statusLabel('vulnerable', 25),
+            color: statusColor('vulnerable'),
+            pos: { ...target.pos },
+          });
+        }
+      } else {
+        wallCollisionPos = stepBlock.pos;
       }
       break;
     }
+    const next: GridPos = { x: target.pos.x + dir.x, y: target.pos.y + dir.y };
     target.pos = next;
     syncCarriedPos(state, target);
     remaining -= 1;
+    if (target.isBoss) checkBossMechanicTileTrigger(state, target, events);
+    applyTileHazardEnter(state, target, events);
     if (triggerTrapAt(state, target, next, events, chainDepth + 1, chainCount)) {
+      if (target.isBoss && target.bossMechanic?.id === 'collision_crack' && target.bossMechanic.invulnerable) {
+        target.bossMechanic.crackCount = (target.bossMechanic.crackCount ?? 0) + 1;
+        if (target.bossMechanic.crackCount >= 2) {
+          breakBossInvulnerability(target, 'Trap impact', events);
+        }
+      }
       break;
     }
     triggerPuddlesAtPos(state, target, next, events);
   }
 
-  if (collided) {
-    const next: GridPos = { x: target.pos.x + dir.x, y: target.pos.y + dir.y };
-    const hitUnit = inBounds(next, state.width, state.height) ? getUnitAt(state, next) : undefined;
-    if (!hitUnit) {
-      const colDmg = calcCollisionDamage(
+  if (collided && !collidedUnit && wallCollisionPos) {
+    const fissureBonus =
+      state.biomeHazardKind === 'fissure' &&
+      inBounds(wallCollisionPos, state.width, state.height) &&
+      state.tiles[wallCollisionPos.y][wallCollisionPos.x] === 'void'
+        ? 1.5
+        : 1;
+    const colDmg = Math.round(
+      calcCollisionDamage(
         remaining,
         caster.level,
         caster.pushDamageMult,
         hasStatus(target, 'vulnerable'),
         caster.vulnerableExtraPct ?? 0,
-      );
-      const r = applyDamageToUnit(target, colDmg, 'collision', events);
-      if (r.killed && target.team === 'enemy' && target.enemyKind) {
-        state.defeatedEnemies.push(target.enemyKind);
-        triggerPoisonContagionOnDeath(state, target, events);
-      } else maybeTriggerBossPhase2(state, target, events);
-      if (caster.collisionVulnerable && target.alive) {
-        addStatus(target, 'vulnerable', 25, 1);
-        events.push({
-          type: 'status',
-          unitId: target.id,
-          label: statusLabel('vulnerable', 25),
-          color: statusColor('vulnerable'),
-          pos: { ...target.pos },
-        });
-      }
+      ) * fissureBonus,
+    );
+    const r = applyDamageToUnit(target, colDmg, 'collision', events, undefined, caster);
+    if (r.killed) {
+      releaseCarriedOnDeath(state, target);
+      triggerPoisonContagionOnDeath(state, target, events);
+      handleUnitDeathEffects(state, target, events, true);
+    } else {
+      checkBossThresholdTriggers(state, target, events);
+      maybeTriggerBossPhase2(state, target, events);
+    }
+    if (caster.collisionVulnerable && target.alive) {
+      addStatus(target, 'vulnerable', 25, 1);
+      events.push({
+        type: 'status',
+        unitId: target.id,
+        label: statusLabel('vulnerable', 25),
+        color: statusColor('vulnerable'),
+        pos: { ...target.pos },
+      });
     }
   }
 
@@ -1713,7 +2003,7 @@ export function simulateForcedMove(
   options?: { allowDiagonal?: boolean; originPos?: GridPos },
 ): PushPreview {
   const from = { ...target.pos };
-  if (!target.alive || steps <= 0 || target.immobile || hasStatus(target, 'grappled')) {
+  if (!target.alive || steps <= 0 || isImmuneToDisplacement(target) || hasStatus(target, 'grappled')) {
     return { from, to: from, collided: false, collisionDamage: 0 };
   }
   const origin = options?.originPos ?? caster.pos;
@@ -1729,30 +2019,19 @@ export function simulateForcedMove(
   let trapName: string | undefined;
 
   for (let i = 0; i < steps; i++) {
+    const stepBlock = findStepBlocker(state, cur, dir, target.id);
+    if (stepBlock.blocked) {
+      collided = true;
+      collisionDamage = calcCollisionDamage(
+        remaining,
+        caster.level,
+        caster.pushDamageMult,
+        hasStatus(target, 'vulnerable'),
+        caster.vulnerableExtraPct ?? 0,
+      );
+      break;
+    }
     const next: GridPos = { x: cur.x + dir.x, y: cur.y + dir.y };
-    if (!inBounds(next, state.width, state.height) || !isWalkableTile(state.tiles[next.y][next.x])) {
-      collided = true;
-      collisionDamage = calcCollisionDamage(
-        remaining,
-        caster.level,
-        caster.pushDamageMult,
-        hasStatus(target, 'vulnerable'),
-        caster.vulnerableExtraPct ?? 0,
-      );
-      break;
-    }
-    const blocker = state.units.find((u) => u.alive && u.id !== target.id && samePos(u.pos, next));
-    if (blocker) {
-      collided = true;
-      collisionDamage = calcCollisionDamage(
-        remaining,
-        caster.level,
-        caster.pushDamageMult,
-        hasStatus(target, 'vulnerable'),
-        caster.vulnerableExtraPct ?? 0,
-      );
-      break;
-    }
     cur = next;
     remaining -= 1;
     const trap = state.zones.find((z) => z.kind === 'trap' && z.cells.some((c) => samePos(c, next)));
@@ -1936,8 +2215,8 @@ export function getEnemyThreatCells(
   }
 
   const dmgSpells = enemy.spellIds
-    .map((id) => SPELLS[id])
-    .filter((s): s is Spell => Boolean(s) && s.effects.some((e) => e.kind === 'damage'));
+    .map((id) => getUnitSpell(enemy, id))
+    .filter((s): s is Spell => Boolean(s?.effects.some((e) => e.kind === 'damage')));
 
   const effRange = getEffectiveRangeBonus(enemy);
   const attackMap = new Map<string, GridPos>();
@@ -1974,7 +2253,7 @@ export function castSpell(
 ): { ok: boolean; events: CombatEvent[]; reason?: string } {
   const events: CombatEvent[] = [];
   const caster = getActiveUnit(state);
-  const spell = getScaledSpell(spellId, caster?.spellRanks?.[spellId] ?? 1);
+  const spell = getUnitSpell(caster, spellId);
   if (!caster || caster.id !== casterId || !spell) {
     return { ok: false, events, reason: 'Invalid cast' };
   }
@@ -2264,7 +2543,28 @@ export function castSpell(
       const summonRes = zeroElementStats();
       for (const el of ELEMENT_ORDER) {
         const baseR = eff.baseRes?.[el] ?? 0;
-        summonRes[el] = Math.min(PLAYER_RES_CAP, Math.max(baseR, getEffectiveRes(caster, el)));
+        const playerBonus = caster.team === 'player' ? 15 : 0;
+        summonRes[el] = Math.min(PLAYER_RES_CAP, Math.max(baseR, getEffectiveRes(caster, el)) + playerBonus);
+      }
+      // Adapt player summon spell elements to caster's bestElement so stats actually scale
+      const customSpells: Record<string, Spell> = {};
+      if (caster.team === 'player') {
+        const elCol = ELEMENTS[bestEl].color;
+        for (const spId of eff.spellIds) {
+          const base = SPELLS[spId];
+          if (!base) continue;
+          customSpells[spId] = {
+            ...base,
+            element: bestEl,
+            color: elCol,
+            effects: base.effects.map((se) => {
+              if (se.kind === 'damage' || se.kind === 'heal') {
+                return Object.assign({}, se, { element: bestEl });
+              }
+              return se;
+            }),
+          };
+        }
       }
       const summonUnit: CombatUnit = {
         id: sid,
@@ -2299,6 +2599,7 @@ export function castSpell(
         roundStartHeal: 0,
         apOnKill: 0,
         spellIds: [...eff.spellIds],
+        customSpells: Object.keys(customSpells).length > 0 ? customSpells : undefined,
         cooldowns: {},
         castsThisTurn: {},
         castsPerTargetThisTurn: {},
@@ -2502,9 +2803,10 @@ export function castSpell(
         );
         const auraMult = getAuraDamageDealtMult(state, caster) * getAuraDamageTakenMult(state, target);
         const dmg = effRes >= 100 ? 0 : Math.max(1, Math.round(rawDmg * critInfo.mult * auraMult));
-        const res = applyDamageToUnit(target, dmg, eff.element, events, eff.element, critInfo.isCrit);
+        const res = applyDamageToUnit(target, dmg, eff.element, events, eff.element, caster, critInfo.isCrit);
         const totalLifesteal =
           caster.lifestealPct +
+          (hasEliteMod(caster, 'vampiric') ? 0.3 : 0) +
           (eff.lifestealPct ?? 0) +
           (spell.chargeLifestealPerStack ? spell.chargeLifestealPerStack * chargesConsumed : 0);
         if (totalLifesteal > 0 && res.hpLost > 0 && caster.hp < caster.maxHp) {
@@ -2512,14 +2814,28 @@ export function castSpell(
           caster.hp += heal;
           events.push({ type: 'heal', unitId: caster.id, amount: heal, element: eff.element, pos: { ...caster.pos } });
         }
-        if (res.killed) {
-          clearGrappleLink(state, target);
-          releaseCarriedOnDeath(state, target);
-          cleanupOwnerSummons(state, target.id, events);
-          if (target.team === 'enemy' && target.enemyKind) {
-            state.defeatedEnemies.push(target.enemyKind);
+        // Biome trait: Marrow Chill (-1 MP on direct hit)
+        if (caster.biomeTraitId === 'marrow_chill' && target.alive) {
+          addStatus(target, 'mp_drain', 1, 1);
+        }
+        // Elite modifier: Plaguebearer (1t poison on direct hit)
+        if (hasEliteMod(caster, 'plaguebearer') && target.alive) {
+          addStatus(target, 'poison', Math.max(6, Math.round(caster.level * 3 + 5)), 1, { element: eff.element });
+        }
+        // Elite modifier: Thorns / Reflective (15% direct damage, max 1x/round/caster)
+        if (hasEliteMod(target, 'thorns') && res.hpLost > 0 && caster.alive && caster.id !== target.id) {
+          target.thornsTriggeredBy ??= {};
+          if (target.thornsTriggeredBy[caster.id] !== state.round) {
+            target.thornsTriggeredBy[caster.id] = state.round;
+            const refl = Math.max(1, Math.round(res.hpLost * 0.15));
+            const rr = applyDamageToUnit(caster, refl, eff.element, events, eff.element, target);
+            if (rr.killed) handleUnitDeathEffects(state, caster, events, false);
           }
+        }
+        if (res.killed) {
+          releaseCarriedOnDeath(state, target);
           triggerPoisonContagionOnDeath(state, target, events);
+          handleUnitDeathEffects(state, target, events, false);
           if (caster.apOnKill > 0) {
             caster.ap += caster.apOnKill;
             events.push({ type: 'buff', unitId: caster.id, label: `+${caster.apOnKill} AP`, pos: { ...caster.pos } });
@@ -2535,6 +2851,8 @@ export function castSpell(
             caster.arcaneCharge = Math.min(MAX_ARCANE_CHARGE, (caster.arcaneCharge ?? 0) + spell.refundChargeOnKill);
           }
         } else {
+          tryPhaseStep(state, target, events);
+          checkBossThresholdTriggers(state, target, events);
           maybeTriggerBossPhase2(state, target, events);
         }
       } else if (eff.kind === 'tick_poisons') {
@@ -2619,6 +2937,7 @@ export function castSpell(
         if (eff.target === 'ally' && !isAlly) continue;
         if (eff.target === 'enemy' && isAlly) continue;
         if (hasStatus(caster, 'grappled') || hasStatus(target, 'grappled')) continue;
+        if (isImmuneToDisplacement(caster) || isImmuneToDisplacement(target)) continue;
         const casterOld = { ...caster.pos };
         const targetOld = { ...target.pos };
         caster.pos = targetOld;
@@ -2726,7 +3045,7 @@ export function castSpell(
             : eff.value;
         const dur =
           eff.status === 'poison'
-            ? eff.duration + (caster.poisonDurationBonus ?? 0)
+            ? eff.duration + (caster.poisonDurationBonus ?? 0) + (caster.biomeTraitId === 'venomblood' ? 1 : 0)
             : eff.duration;
         addStatus(target, eff.status, val, dur, {
           ...(eff.status === 'taunt' ? { sourceUnitId: caster.id } : {}),
