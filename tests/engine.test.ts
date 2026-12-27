@@ -79,6 +79,15 @@ function emptyTiles(w: number, h: number): TileType[][] {
   return Array.from({ length: h }, () => Array.from({ length: w }, () => 'floor'));
 }
 
+function parkOtherUnits(state: CombatState, keepIds: string[]): void {
+  let x = 0;
+  for (const u of state.units) {
+    if (!keepIds.includes(u.id)) {
+      u.pos = { x: x++, y: state.height - 1 };
+    }
+  }
+}
+
 describe('iso math & grid basics', () => {
   it('round-trips gridToScreen and screenToGrid', () => {
     for (const cfg of [
@@ -155,6 +164,7 @@ describe('Task 1: elemental engine, Guile & characteristics', () => {
     state.tiles[2][4] = 'wall';
     const hero = state.units.find((u) => u.classId === 'brawler')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
+    parkOtherUnits(state, [hero.id, enemy.id]);
     hero.pos = { x: 2, y: 2 };
     hero.level = 1;
     enemy.pos = { x: 3, y: 2 };
@@ -193,6 +203,7 @@ describe('Task 1: elemental engine, Guile & characteristics', () => {
     state.tiles = emptyTiles(11, 11);
     const hero = state.units.find((u) => u.classId === 'brawler')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
+    parkOtherUnits(state, [hero.id, enemy.id]);
     hero.pos = { x: 2, y: 2 };
     enemy.pos = { x: 5, y: 2 };
     enemy.guile = 10000;
@@ -384,6 +395,7 @@ describe('Task 3: monsters, grade variance, AI & 52 items', () => {
     state.tiles = emptyTiles(state.width, state.height);
     const brawler = state.units.find((u) => u.classId === 'brawler')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
+    parkOtherUnits(state, [brawler.id, enemy.id]);
     brawler.pos = { x: 4, y: 4 };
     enemy.pos = { x: 5, y: 4 };
     startCombat(state);
@@ -436,6 +448,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     state.tiles[2][4] = 'wall';
     const hero = state.units.find((u) => u.classId === 'brawler')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
+    parkOtherUnits(state, [hero.id, enemy.id]);
     hero.pos = { x: 2, y: 2 };
     hero.level = 1;
     enemy.pos = { x: 3, y: 2 };
@@ -501,6 +514,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     const brawler = state.units.find((u) => u.classId === 'brawler')!;
     const tank = state.units.find((u) => u.classId === 'tank')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
+    parkOtherUnits(state, [brawler.id, tank.id, enemy.id]);
     brawler.pos = { x: 4, y: 4 };
     tank.pos = { x: 8, y: 8 };
     enemy.pos = { x: 5, y: 4 };
@@ -533,6 +547,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
 
     archer.level = 9; // unlocks Blaze Trap
     tank.level = 9; // unlocks Gravity Glyph
+    parkOtherUnits(state, [archer.id, brawler.id, tank.id, healer.id, enemy.id]);
     archer.pos = { x: 2, y: 5 };
     brawler.pos = { x: 2, y: 4 };
     enemy.pos = { x: 3, y: 5 };
@@ -587,6 +602,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     const enemy = state.units.find((u) => u.team === 'enemy')!;
 
     // Venomcraft: poison value * 1.5, duration +1
+    parkOtherUnits(state, [archer.id, brawler.id, tank.id, enemy.id]);
     brawler.pos = { x: 3, y: 4 };
     enemy.pos = { x: 4, y: 4 };
     enemy.hp = 200;
@@ -840,6 +856,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     const enemy = state.units.find((u) => u.team === 'enemy')!;
     enemy.hp = 250;
     enemy.maxHp = 250;
+    parkOtherUnits(state, [tink.id, vesper.id, kael.id, enemy.id]);
     tink.pos = { x: 3, y: 5 };
     tink.ap = 10;
     enemy.pos = { x: 5, y: 5 };

@@ -140,7 +140,30 @@ export class HudView {
   private previewSpellRank: number | null = null;
   private selectedDungeonId: DungeonId = 'wooling_hollow';
   private selectedDifficulty: DifficultyId = 'normal';
+  private activeModalKey: string | null = null;
   private cb: HudCallbacks;
+
+  private setModalHtml(key: string, html: string): void {
+    const scrollSel = '.modal-body, .scroll-list, .spells-scroll-grid, .craft-table-body, .spell-detail-body';
+    let saved: Map<string, number> | null = null;
+    if (!this.modalEl.classList.contains('hidden') && this.activeModalKey === key) {
+      const snap = new Map<string, number>();
+      this.modalEl.querySelectorAll<HTMLElement>(scrollSel).forEach((el, i) => {
+        snap.set(el.id ? `#${el.id}` : `idx:${i}`, el.scrollTop);
+      });
+      saved = snap;
+    }
+    this.activeModalKey = key;
+    this.modalEl.classList.remove('hidden');
+    this.modalEl.innerHTML = html;
+    if (saved) {
+      const snap = saved;
+      this.modalEl.querySelectorAll<HTMLElement>(scrollSel).forEach((el, i) => {
+        const top = snap.get(el.id ? `#${el.id}` : `idx:${i}`);
+        if (top !== undefined && top > 0) el.scrollTop = top;
+      });
+    }
+  }
 
   constructor(cb: HudCallbacks) {
     this.cb = cb;
@@ -643,6 +666,7 @@ export class HudView {
   }
 
   public closeModal(): void {
+    this.activeModalKey = null;
     this.modalEl.classList.add('hidden');
     this.modalEl.innerHTML = '';
   }
@@ -690,8 +714,7 @@ export class HudView {
     const curDiff = DIFFICULTIES[this.selectedDifficulty];
     const curDung = DUNGEONS[this.selectedDungeonId];
 
-    this.modalEl.classList.remove('hidden');
-    this.modalEl.innerHTML = `
+    this.setModalHtml('expedition', `
       <div class="modal-card modal-md">
         <div class="modal-header">
           <h2>🧭 Choose Expedition</h2>
@@ -712,7 +735,7 @@ export class HudView {
           <button id="m-enter" class="primary">Enter ${escapeHtml(curDung.name)} (${escapeHtml(curDiff.name)})</button>
         </div>
       </div>
-    `;
+    `);
     this.modalEl.querySelector('#m-close')?.addEventListener('click', () => this.cb.onCloseModal());
     this.modalEl.querySelector('#m-close-2')?.addEventListener('click', () => this.cb.onCloseModal());
     this.modalEl.querySelectorAll<HTMLButtonElement>('.launch-dungeon-card').forEach((b) => {
@@ -774,8 +797,7 @@ export class HudView {
           .join('')
       : `<div class="muted">Your pack is empty.</div>`;
 
-    this.modalEl.classList.remove('hidden');
-    this.modalEl.innerHTML = `
+    this.setModalHtml(`shop:${npc.id}`, `
       <div class="modal-card modal-lg">
         <div class="modal-header">
           <h2>🪙 ${escapeHtml(npc.name)}'s Shop</h2>
@@ -802,7 +824,7 @@ export class HudView {
         </div>
         <div class="modal-footer"><button id="m-close-2">Done</button></div>
       </div>
-    `;
+    `);
 
     this.modalEl.querySelector('#m-close')?.addEventListener('click', () => this.cb.onCloseModal());
     this.modalEl.querySelector('#m-close-2')?.addEventListener('click', () => this.cb.onCloseModal());
@@ -847,8 +869,7 @@ export class HudView {
       })
       .join('');
 
-    this.modalEl.classList.remove('hidden');
-    this.modalEl.innerHTML = `
+    this.setModalHtml('quests', `
       <div class="modal-card modal-md">
         <div class="modal-header">
           <h2>📜 Quests</h2>
@@ -861,7 +882,7 @@ export class HudView {
         </div>
         <div class="modal-footer"><button id="m-close-2">Close</button></div>
       </div>
-    `;
+    `);
 
     this.modalEl.querySelector('#m-close')?.addEventListener('click', () => this.cb.onCloseModal());
     this.modalEl.querySelector('#m-close-2')?.addEventListener('click', () => this.cb.onCloseModal());
@@ -1314,8 +1335,7 @@ export class HudView {
       `;
     }
 
-    this.modalEl.classList.remove('hidden');
-    this.modalEl.innerHTML = `
+    this.setModalHtml(`party:${this.selectedSheetTab}:${hero.id}`, `
       <div class="modal-card modal-lg">
         <div class="modal-header">
           <h2>${this.selectedSheetTab === 'forge' ? '⚒️ Blacksmith Forge' : this.selectedSheetTab === 'spells' ? '✨ Spell Ranks' : this.selectedSheetTab === 'stats' ? '📊 Characteristics' : this.selectedSheetTab === 'roster' ? '🧭 Party Roster' : '🛡️ Party & Equipment'}</h2>
@@ -1330,7 +1350,7 @@ export class HudView {
         </div>
         <div class="modal-footer"><button id="m-close-2">Close</button></div>
       </div>
-    `;
+    `);
 
     this.modalEl.querySelector('#m-close')?.addEventListener('click', () => this.cb.onCloseModal());
     this.modalEl.querySelector('#m-close-2')?.addEventListener('click', () => this.cb.onCloseModal());
@@ -1497,10 +1517,15 @@ export class HudView {
   }
 
   private bindSpellBookInteractions(save: SaveState, hero: Hero, inCombat: boolean): void {
-    const refreshDetail = () => {
+    const refreshDetail = (preserveScroll = false) => {
       const detailEl = this.modalEl.querySelector('#spell-book-detail');
       if (detailEl && this.selectedSpellDetailId) {
+        const prevTop = preserveScroll ? detailEl.querySelector<HTMLElement>('.spell-detail-body')?.scrollTop ?? 0 : 0;
         detailEl.innerHTML = this.buildSpellDetailHtml(hero, this.selectedSpellDetailId, getAvailableSpellPoints(hero));
+        if (preserveScroll && prevTop > 0) {
+          const nextBody = detailEl.querySelector<HTMLElement>('.spell-detail-body');
+          if (nextBody) nextBody.scrollTop = prevTop;
+        }
         bindDetailButtons();
       }
     };
@@ -1509,7 +1534,7 @@ export class HudView {
       this.modalEl.querySelectorAll<HTMLButtonElement>('.rank-tab').forEach((btn) => {
         btn.addEventListener('click', () => {
           this.previewSpellRank = Number(btn.dataset.previewRank);
-          refreshDetail();
+          refreshDetail(true);
         });
       });
       this.modalEl.querySelector('#btn-upgrade-selected-spell')?.addEventListener('click', () => {
@@ -1932,8 +1957,7 @@ export class HudView {
           </div>`
       : '';
 
-    this.modalEl.classList.remove('hidden');
-    this.modalEl.innerHTML = `
+    this.setModalHtml('blessing', `
       <div class="modal-card modal-md">
         <div class="modal-header">
           <h2>${escapeHtml(titleText)}</h2>
@@ -1943,7 +1967,7 @@ export class HudView {
           <div class="grid-3">${cards}</div>
         </div>
       </div>
-    `;
+    `);
 
     this.modalEl.querySelectorAll<HTMLElement>('.bl-card').forEach((el) => {
       el.addEventListener('click', () => {
@@ -2029,8 +2053,7 @@ export class HudView {
 
     const dName = map.dungeonId ? DUNGEONS[map.dungeonId].name : 'Woolling Hollow';
     const diffName = map.difficulty ? DIFFICULTIES[map.difficulty].name : 'Normal';
-    this.modalEl.classList.remove('hidden');
-    this.modalEl.innerHTML = `
+    this.setModalHtml('map', `
       <div class="modal-card modal-md">
         <div class="modal-header">
           <h2>🗺️ ${escapeHtml(dName)} (${escapeHtml(diffName)})${readOnly ? ' — Preview' : ''}</h2>
@@ -2048,7 +2071,7 @@ export class HudView {
         </div>
         <div class="modal-footer">${footerHtml}</div>
       </div>
-    `;
+    `);
 
     this.modalEl.querySelector('#m-close-map')?.addEventListener('click', () => this.cb.onCloseModal());
     this.modalEl.querySelector('#m-close-map-x')?.addEventListener('click', () => this.cb.onCloseModal());
@@ -2066,8 +2089,7 @@ export class HudView {
     heroHp: Record<string, number>,
   ): void {
     const hpStrip = buildPartyHpStrip(party, blessings, heroHp);
-    this.modalEl.classList.remove('hidden');
-    this.modalEl.innerHTML = `
+    this.setModalHtml('campfire', `
       <div class="modal-card modal-sm">
         <div class="modal-header">
           <h2>🔥 Campfire</h2>
@@ -2089,7 +2111,7 @@ export class HudView {
           </div>
         </div>
       </div>
-    `;
+    `);
     this.modalEl.querySelector('#camp-rest')?.addEventListener('click', () => this.cb.onCampfireRest());
     this.modalEl.querySelector('#camp-sharpen')?.addEventListener('click', () => this.cb.onCampfireSharpen());
   }
@@ -2107,8 +2129,7 @@ export class HudView {
       })
       .join('');
 
-    this.modalEl.classList.remove('hidden');
-    this.modalEl.innerHTML = `
+    this.setModalHtml('event', `
       <div class="modal-card modal-sm">
         <div class="modal-header">
           <h2>${event.icon} ${escapeHtml(event.title)}</h2>
@@ -2119,7 +2140,7 @@ export class HudView {
           <div style="display:flex;flex-direction:column;gap:8px;">${choicesHtml}</div>
         </div>
       </div>
-    `;
+    `);
     this.modalEl.querySelectorAll<HTMLButtonElement>('.event-choice-btn').forEach((btn) => {
       btn.addEventListener('click', () => this.cb.onSelectEventChoice(Number(btn.dataset.idx)));
     });
@@ -2140,8 +2161,7 @@ export class HudView {
       : 'None';
     const matsStr = formatMaterials(materials) || 'None';
 
-    this.modalEl.classList.remove('hidden');
-    this.modalEl.innerHTML = `
+    this.setModalHtml('summary', `
       <div class="modal-card modal-sm">
         <div class="modal-header">
           <h2>${victory ? '🏆 Dungeon Cleared!' : '💀 Party Defeated'}</h2>
@@ -2162,7 +2182,7 @@ export class HudView {
           <button id="m-retry" class="primary">Run Again</button>
         </div>
       </div>
-    `;
+    `);
     this.modalEl.querySelector('#m-hub')?.addEventListener('click', () => this.cb.onReturnToHub());
     this.modalEl.querySelector('#m-retry')?.addEventListener('click', () => this.cb.onRestartDungeon());
   }
