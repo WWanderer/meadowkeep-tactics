@@ -515,6 +515,7 @@ export class PixiRenderer {
       sp.anchor.set(0.5, 0.84);
       sp.position.set(ux, uy);
       sp.scale.set(unitScale);
+      if ((u.invisibleTurns ?? 0) > 0) sp.alpha = 0.42;
       sortable.push({ depth: vp.x + vp.y + 0.05, node: sp });
 
       drawUnitHudAndStatuses(this.entityHudGfx, u, ux, uy, iso);

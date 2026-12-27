@@ -32,6 +32,13 @@ export function drawGroundZones(g: Graphics, state: CombatState, iso: IsoConfig,
           .stroke({ color: col, alpha: 0.85, width: 2 });
         g.poly(diamond(sc.x, sc.y, hw * 0.56, hh * 0.56))
           .stroke({ color: 0xffffff, alpha: 0.7, width: 1.4 });
+      } else if (z.kind === 'puddle') {
+        const pulse = 0.34 + Math.sin(time * 2.8 + cell.x * 1.3 + cell.y) * 0.07;
+        g.ellipse(sc.x, sc.y, hw * 0.78, hh * 0.78)
+          .fill({ color: col, alpha: pulse })
+          .stroke({ color: col, alpha: 0.85, width: 1.8 });
+        g.ellipse(sc.x - hw * 0.16, sc.y - hh * 0.12, hw * 0.24, hh * 0.2)
+          .fill({ color: 0xffffff, alpha: 0.25 });
       } else {
         g.poly(diamond(sc.x, sc.y, hw - 3, hh - 1.5))
           .fill({ color: col, alpha: 0.24 })
@@ -167,6 +174,9 @@ export function drawUnitHudAndStatuses(g: Graphics, u: CombatUnit, x: number, y:
         taunt: 0xef4444,
         grappled: 0xf97316,
         overclock_explode: 0xeab308,
+        marked: 0xe11d48,
+        push_immune: 0x78716c,
+        spell_parry: 0x818cf8,
       };
       const col = colorMap[st.kind] ?? 0x06b6d4;
       g.circle(px, pipBaseY, 3.6).fill({ color: col }).stroke({ color: 0x1e160d, width: 1.2 });
@@ -182,6 +192,12 @@ export function drawUnitHudAndStatuses(g: Graphics, u: CombatUnit, x: number, y:
   if (u.shield > 0) {
     const shRatio = Math.max(0, Math.min(1, u.shield / Math.max(1, u.maxHp)));
     g.rect(x - barW / 2, topY - 4, barW * shRatio, 3).fill({ color: 0x38bdf8 });
+  }
+  if ((u.arcaneCharge ?? 0) > 0) {
+    const charges = Math.min(5, u.arcaneCharge ?? 0);
+    for (let i = 0; i < charges; i++) {
+      g.circle(x - 12 + i * 6, topY - 8, 2.3).fill({ color: 0xfef08a }).stroke({ color: 0x92400e, width: 1 });
+    }
   }
 }
 

@@ -1124,6 +1124,7 @@ class GameApp {
               : '#22c55e';
         const icon =
           ev.damageType === 'collision' ? ' 💥' : el ? ` ${ELEMENTS[el].icon}` : ' ☠️';
+        const critPrefix = ev.isCrit ? 'CRIT! ' : '';
         this.floatingTexts.push({
           x: sc.x + (Math.random() - 0.5) * 14,
           y: sc.y - 48,
@@ -1131,13 +1132,13 @@ class GameApp {
             total === 0
               ? `IMMUNE${icon}`
               : ev.shieldAbsorbed > 0
-                ? `-${total}${icon} (${ev.shieldAbsorbed}🛡)`
-                : `-${ev.amount}${icon}`,
+                ? `${critPrefix}-${total}${icon} (${ev.shieldAbsorbed}🛡)`
+                : `${critPrefix}-${ev.amount}${icon}`,
           color,
           life: 0.95,
           maxLife: 0.95,
         });
-        if (ev.damageType === 'collision' || total >= 24) {
+        if (ev.damageType === 'collision' || total >= 24 || ev.isCrit) {
           this.hitStopTimer = 0.055;
           this.shakeTimer = 0.18;
           this.shakeIntensity = ev.damageType === 'collision' ? 6.5 : 3.8;

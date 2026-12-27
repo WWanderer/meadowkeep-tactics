@@ -2167,7 +2167,12 @@ function getSpellVisual(
 ): { icon: string; accent: string } {
   const accent = element === 'neutral' ? NEUTRAL_META.color : ELEMENTS[element].color;
   const zoneEff = effects.find((e) => e.kind === 'place_zone');
-  if (zoneEff) return { icon: zoneEff.zoneKind === 'trap' ? '🪤' : '💠', accent };
+  if (zoneEff) return { icon: zoneEff.zoneKind === 'trap' ? '🪤' : zoneEff.zoneKind === 'puddle' ? '🧪' : '💠', accent };
+  if (effects.some((e) => e.kind === 'invisibility')) return { icon: '👻', accent };
+  if (effects.some((e) => e.kind === 'carry')) return { icon: '🤲', accent };
+  if (effects.some((e) => e.kind === 'throw')) return { icon: '🚀', accent };
+  if (effects.some((e) => e.kind === 'arcane_charge')) return { icon: '✨', accent };
+  if (effects.some((e) => e.kind === 'all_reactions')) return { icon: '⚗️', accent };
   if (effects.some((e) => e.kind === 'summon')) return { icon: '🤖', accent };
   if (effects.some((e) => e.kind === 'teleport')) return { icon: '🦘', accent };
   if (effects.some((e) => e.kind === 'swap')) return { icon: '🔄', accent };
@@ -2178,7 +2183,7 @@ function getSpellVisual(
   if (effects.some((e) => e.kind === 'cleanse')) return { icon: '✨', accent };
   if (effects.some((e) => e.kind === 'buff')) return { icon: '⚡', accent };
   if (effects.some((e) => e.kind === 'status' && e.status === 'poison')) return { icon: '☠️', accent };
-  if (spellId.startsWith('lina_')) return { icon: '🏹', accent };
+  if (spellId.startsWith('archer_')) return { icon: '🏹', accent };
   return { icon: element === 'neutral' ? '⚪' : ELEMENTS[element].icon, accent };
 }
 
@@ -2221,6 +2226,9 @@ function formatStatusEffectText(status: string, value: number, element?: Element
   if (status === 'taunt') return `Taunted (enemies prioritize caster)`;
   if (status === 'grappled') return `Grappled (0 MP, push-immune)`;
   if (status === 'overclock_explode') return `Explodes after turn (${value} adaptive dmg, Circle 2, friendly fire)`;
+  if (status === 'marked') return `Marked (+${value}% crit dmg & enables guaranteed crit)`;
+  if (status === 'push_immune') return `Immune to push and pull`;
+  if (status === 'spell_parry') return `Next hit received grants +1 Arcane Charge`;
   return `${status} (${value})`;
 }
 
@@ -2284,18 +2292,22 @@ function buildSpellEffectsRows(preview: Spell, compare: Spell): string {
     } else if (e.kind === 'place_zone') {
       const triggerAoeLabel = e.triggerAoe ? formatAoELabel(e.triggerAoe) : formatAoELabel(preview.aoe);
       const trigTag = `<span class="effect-aoe">${triggerAoeLabel}</span>`;
-      const icon = e.zoneKind === 'trap' ? '🪤' : '💠';
-      const triggerWhen = e.zoneKind === 'trap' ? 'on step' : 'turn start';
-      rows.push(`<div class="effect-row"><span>${icon} Places ${escapeHtml(e.name)} (${e.duration}t, ${triggerWhen}, friendly fire)</span>${aoeTag}</div>`);
+      const icon = e.zoneKind === 'trap' ? '🪤' : e.zoneKind === 'puddle' ? '🧪' : '💠';
+      const triggerWhen = e.zoneKind === 'trap' ? 'on step' : e.zoneKind === 'puddle' ? 'on enter / turn start' : 'turn start';
+      const ffNote = e.zoneKind === 'puddle' ? 'dual-effect' : 'friendly fire';
+      rows.push(`<div class="effect-row"><span>${icon} Places ${escapeHtml(e.name)} (${e.duration}t, ${triggerWhen}, ${ffNote})</span>${aoeTag}</div>`);
       for (let zi = 0; zi < e.effects.length; zi++) {
         const ze = e.effects[zi];
         const cz = c?.kind === 'place_zone' ? c.effects[zi] : undefined;
         let sub = '';
         if (ze.kind === 'damage') sub = `${ELEMENTS[ze.element].icon} Deals ${diffVal(ze.amount, cz?.kind === 'damage' ? cz.amount : ze.amount)} ${ELEMENTS[ze.element].name} dmg`;
         else if (ze.kind === 'heal') sub = `💚 Heals ${diffVal(ze.amount, cz?.kind === 'heal' ? cz.amount : ze.amount)} HP`;
+        else if (ze.kind === 'shield') sub = `🛡️ +${diffVal(ze.amount, cz?.kind === 'shield' ? cz.amount : ze.amount)} Shield`;
         else if (ze.kind === 'push') sub = `💨 Pushes back ${diffVal(ze.tiles, cz?.kind === 'push' ? cz.tiles : ze.tiles, ' tile(s)')}`;
+        else if (ze.kind === 'pull') sub = `🪝 Pulls ${diffVal(ze.tiles, cz?.kind === 'pull' ? cz.tiles : ze.tiles, ' tile(s)')}`;
+        else if (ze.kind === 'buff') sub = `⚡ ${escapeHtml(buffLabel(ze.stat, ze.amount))} for ${diffVal(ze.duration, cz?.kind === 'buff' ? cz.duration : ze.duration, 't')}`;
         else if (ze.kind === 'cleanse') sub = `✨ Cleanses ${ze.count} debuff(s)`;
-        else sub = `🎯 Inflicts ${formatStatusEffectText(ze.status, ze.value, ze.element)} for ${diffVal(ze.duration, cz?.kind === 'status' ? cz.duration : ze.duration, 't')}`;
+        else if (ze.kind === 'status') sub = `🎯 Inflicts ${formatStatusEffectText(ze.status, ze.value, ze.element)} for ${diffVal(ze.duration, cz?.kind === 'status' ? cz.duration : ze.duration, 't')}`;
         rows.push(`<div class="effect-row sub-effect"><span>↳ ${sub}</span>${trigTag}</div>`);
       }
     }

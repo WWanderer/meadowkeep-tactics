@@ -20,7 +20,7 @@ export function getPathMoveCost(path: GridPos[], tiles: TileType[][]): number {
 export function buildOccupiedSet(units: CombatUnit[], ignoreUnitId?: string): Set<string> {
   const set = new Set<string>();
   for (const u of units) {
-    if (!u.alive || u.id === ignoreUnitId) continue;
+    if (!u.alive || u.id === ignoreUnitId || u.carriedById) continue;
     set.add(posKey(u.pos));
   }
   return set;
