@@ -1197,6 +1197,8 @@ describe('Doc 03: new classes & 7 engine primitives', () => {
     expect(getBerserkerPassive(berserker)).toEqual({ dmgBonusPct: 0, dmgReductionPct: 0 });
     berserker.hp = Math.round(berserker.maxHp * 0.25);
     expect(getBerserkerPassive(berserker)).toEqual({ dmgBonusPct: 0.45, dmgReductionPct: 0.3 });
+    berserker.res.fire = 0;
+    expect(getEffectiveRes(berserker, 'fire')).toBe(30);
     berserker.hp = 1;
     expect(getBerserkerPassive(berserker)).toEqual({ dmgBonusPct: 0.45, dmgReductionPct: 0.3 });
 

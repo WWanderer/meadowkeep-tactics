@@ -411,7 +411,17 @@ export class HudView {
       return `<div class="hc-res-cell"><span>${ELEMENTS[elId].icon}</span><strong class="${cls}">${display}</strong></div>`;
     }).join('');
 
+    const bPassive = getBerserkerPassive(unit);
+    const passiveChip = bPassive.dmgBonusPct > 0
+      ? `<span class="hc-chip" style="border-color:#dc2626;color:#991b1b">🩸 +${Math.round(bPassive.dmgBonusPct * 100)}% DMG · +${Math.round(bPassive.dmgReductionPct * 100)}% Res</span>`
+      : '';
+    const auraChip = unit.activeAura
+      ? `<span class="hc-chip buff" style="border-color:#eab308">✨ ${unit.activeAura.kind === 'protection' ? 'Protection' : unit.activeAura.kind === 'dread' ? 'Dread' : 'Sanctuary'} Aura (${unit.activeAura.turnsLeft}t)</span>`
+      : '';
+
     const statusChips = [
+      passiveChip,
+      auraChip,
       ...unit.statuses.map(
         (st) =>
           `<span class="hc-chip" style="border-color:${st.element ? ELEMENTS[st.element].color : '#94a3b8'}">${escapeHtml(statusLabel(st.kind, st.value, st.element))} (${st.turnsLeft}t)</span>`,
