@@ -175,12 +175,8 @@ export function triggerPoisonContagionOnDeath(
       const dmg = effRes >= 100 ? 0 : Math.max(1, Math.round(p.value * Math.max(0, 1 - effRes / 100)));
       const res = applyDamageToUnit(other, dmg, 'poison', events, p.element);
       if (res.killed) {
-        clearGrappleLink(state, other);
         releaseCarriedOnDeath(state, other);
-        cleanupOwnerSummons(state, other.id, events);
-        if (other.team === 'enemy' && other.enemyKind) {
-          state.defeatedEnemies.push(other.enemyKind);
-        }
+        handleUnitDeathEffects(state, other, events, false);
         triggerPoisonContagionOnDeath(state, other, events, depth + 1);
       } else {
         maybeTriggerBossPhase2(state, other, events);
@@ -906,6 +902,15 @@ function handleUnitDeathEffects(
   if (victim.team === 'enemy' && victim.enemyKind) {
     state.defeatedEnemies.push(victim.enemyKind);
   }
+  if (victim.isBoss) {
+    for (const add of state.units) {
+      if (!add.alive || !add.bossAddKind) continue;
+      add.hp = 0;
+      add.alive = false;
+      clearGrappleLink(state, add);
+      events.push({ type: 'death', unitId: add.id, pos: { ...add.pos } });
+    }
+  }
   checkBossAddDeathMechanic(state, victim, events);
   if (hasEliteMod(victim, 'broodmother')) {
     spawnBroodmotherFodder(state, victim, events);
@@ -1040,14 +1045,12 @@ function applyZoneEffectsToUnit(
         ) * chainMult,
       );
       const res = applyDamageToUnit(target, dmg, eff.element, events, eff.element);
-      if (res.killed && target.team === 'enemy' && target.enemyKind) {
-        releaseCarriedOnDeath(state, target);
-        state.defeatedEnemies.push(target.enemyKind);
-        triggerPoisonContagionOnDeath(state, target, events);
-      } else if (res.killed) {
+      if (res.killed) {
         releaseCarriedOnDeath(state, target);
         triggerPoisonContagionOnDeath(state, target, events);
+        handleUnitDeathEffects(state, target, events, false);
       } else {
+        checkBossThresholdTriggers(state, target, events);
         maybeTriggerBossPhase2(state, target, events);
       }
     } else if (eff.kind === 'heal') {
@@ -1230,7 +1233,15 @@ export function triggerChemicalReaction(
       const dmg = Math.round(
         calcElementalDamage(20, getEffectiveElemPct(caster, 'fire'), getEffectiveRes(u, 'fire'), caster.damageBonusPct, hasStatus(u, 'vulnerable')) * bonusMult,
       );
-      applyDamageToUnit(u, dmg, 'fire', events, 'fire');
+      const r = applyDamageToUnit(u, dmg, 'fire', events, 'fire');
+      if (r.killed) {
+        releaseCarriedOnDeath(state, u);
+        triggerPoisonContagionOnDeath(state, u, events);
+        handleUnitDeathEffects(state, u, events, false);
+      } else {
+        checkBossThresholdTriggers(state, u, events);
+        maybeTriggerBossPhase2(state, u, events);
+      }
       if (u.alive) {
         u.buffs.push({ stat: 'range', amount: -2, turnsLeft: 1 });
         addStatus(u, 'ap_drain', 1, 1);
@@ -1246,7 +1257,15 @@ export function triggerChemicalReaction(
         const dmg = Math.round(
           calcElementalDamage(26, getEffectiveElemPct(caster, 'light'), getEffectiveRes(u, 'light'), caster.damageBonusPct, hasStatus(u, 'vulnerable')) * bonusMult,
         );
-        applyDamageToUnit(u, dmg, 'light', events, 'light');
+        const r = applyDamageToUnit(u, dmg, 'light', events, 'light');
+        if (r.killed) {
+          releaseCarriedOnDeath(state, u);
+          triggerPoisonContagionOnDeath(state, u, events);
+          handleUnitDeathEffects(state, u, events, false);
+        } else {
+          checkBossThresholdTriggers(state, u, events);
+          maybeTriggerBossPhase2(state, u, events);
+        }
       } else {
         u.buffs.push({ stat: 'all_elem', amount: 15, turnsLeft: 2 });
         events.push({ type: 'buff', unitId: u.id, label: '+15% All Elem', pos: { ...u.pos } });
@@ -1356,14 +1375,12 @@ export function beginActiveUnitTurn(state: CombatState): CombatEvent[] {
             events.push({ type: 'status', unitId: unit.id, label: '-1 AP / Vuln +15%', color: statusColor('ap_drain'), pos: { ...unit.pos } });
           }
         }
-        if (res.killed && unit.team === 'enemy' && unit.enemyKind) {
-          releaseCarriedOnDeath(state, unit);
-          state.defeatedEnemies.push(unit.enemyKind);
-          triggerPoisonContagionOnDeath(state, unit, events);
-        } else if (res.killed) {
+        if (res.killed) {
           releaseCarriedOnDeath(state, unit);
           triggerPoisonContagionOnDeath(state, unit, events);
+          handleUnitDeathEffects(state, unit, events, false);
         } else {
+          checkBossThresholdTriggers(state, unit, events);
           maybeTriggerBossPhase2(state, unit, events);
         }
       }
@@ -1458,7 +1475,7 @@ export function beginActiveUnitTurn(state: CombatState): CombatEvent[] {
 }
 
 export function checkBattleEnd(state: CombatState): void {
-  const playersAlive = state.units.some((u) => u.team === 'player' && u.alive);
+  const playersAlive = state.units.some((u) => u.team === 'player' && !u.isSummon && u.alive);
   const enemiesAlive = state.units.some((u) => u.team === 'enemy' && u.alive);
   if (!enemiesAlive) {
     state.phase = 'victory';
@@ -1559,12 +1576,11 @@ export function endTurn(state: CombatState): CombatEvent[] {
         );
         const res = applyDamageToUnit(victim, dmg, blastEl, preEvents, blastEl);
         if (res.killed) {
-          clearGrappleLink(state, victim);
-          cleanupOwnerSummons(state, victim.id, preEvents);
-          if (victim.team === 'enemy' && victim.enemyKind) {
-            state.defeatedEnemies.push(victim.enemyKind);
-          }
+          releaseCarriedOnDeath(state, victim);
+          triggerPoisonContagionOnDeath(state, victim, preEvents);
+          handleUnitDeathEffects(state, victim, preEvents, false);
         } else {
+          checkBossThresholdTriggers(state, victim, preEvents);
           maybeTriggerBossPhase2(state, victim, preEvents);
         }
       }
@@ -1650,6 +1666,19 @@ export function moveUnit(state: CombatState, unitId: string, target: GridPos): {
   return { ok: true, events };
 }
 
+function getPuddlePullTarget(
+  state: CombatState,
+  targetPos: GridPos,
+  unitPos: GridPos,
+): GridPos | null {
+  const cells = state.zones.filter((z) => z.kind === 'puddle').flatMap((z) => z.cells);
+  if (cells.length === 0) return null;
+  if (cells.some((c) => samePos(c, targetPos))) return targetPos;
+  const candidates = cells.filter((c) => !samePos(c, unitPos));
+  const pool = candidates.length > 0 ? candidates : cells;
+  return pool.sort((a, b) => manhattan(unitPos, a) - manhattan(unitPos, b))[0];
+}
+
 export function canCastSpell(
   state: CombatState,
   caster: CombatUnit,
@@ -1718,6 +1747,12 @@ export function canCastSpell(
     !state.zones.some((z) => z.kind === 'puddle' && z.cells.some((c) => samePos(c, targetPos)))
   ) {
     return { ok: false, reason: 'No puddle there' };
+  }
+  if (
+    spell.effects.some((e) => e.kind === 'push_to_puddle') &&
+    !state.zones.some((z) => z.kind === 'puddle' && z.cells.length > 0)
+  ) {
+    return { ok: false, reason: 'Requires an active puddle' };
   }
 
   if (spell.maxCastsPerTarget && occupant) {
@@ -2070,11 +2105,19 @@ export function previewSpellEffect(
     return existing;
   };
 
+  const chargesConsumed = spell.chargeConsume
+    ? Math.min(caster.arcaneCharge ?? 0, spell.chargeConsume)
+    : 0;
+  const remainingCharges = Math.max(0, (caster.arcaneCharge ?? 0) - chargesConsumed);
+
   for (const eff of spell.effects) {
     if (eff.kind === 'shield' && eff.target === 'self') {
       const missingRatio = Math.max(0, Math.min(1, (1 - caster.hp / Math.max(1, caster.maxHp)) / 0.75));
       const missingBonus = eff.bonusPerMissingHpPct ? Math.round(eff.bonusPerMissingHpPct * missingRatio) : 0;
-      ensureEntry(caster, '#5dade2').parts.push(`+${calcScaledShield(eff.amount + missingBonus, caster.level)}🛡`);
+      const chargeBonus =
+        (eff.bonusPerCharge ? eff.bonusPerCharge * remainingCharges : 0) +
+        (spell.chargeShieldPerStack ? spell.chargeShieldPerStack * chargesConsumed : 0);
+      ensureEntry(caster, '#5dade2').parts.push(`+${calcScaledShield(eff.amount + missingBonus + chargeBonus, caster.level)}🛡`);
       continue;
     }
     if (eff.kind === 'heal' && eff.target === 'self') {
@@ -2091,11 +2134,20 @@ export function previewSpellEffect(
 
       if (eff.kind === 'damage') {
         if (eff.target === 'enemy' && isAlly) continue;
+        let baseAmt = eff.amount + (spell.chargeDmgPerStack ? spell.chargeDmgPerStack * chargesConsumed : 0);
+        if (eff.bonusDmgIfThrownThisTurn && target.thrownThisTurn) baseAmt += eff.bonusDmgIfThrownThisTurn;
+        if (eff.bonusDmgIfCarrying && caster.carriedUnitId) baseAmt += eff.bonusDmgIfCarrying;
+        if (eff.bonusDmgIfTaunted && hasStatus(target, 'taunt')) baseAmt += eff.bonusDmgIfTaunted;
+        if (eff.bonusDmgBelowHpPct && target.hp / Math.max(1, target.maxHp) < eff.bonusDmgBelowHpPct.pct) {
+          baseAmt = Math.round(baseAmt * (1 + eff.bonusDmgBelowHpPct.bonusPct / 100));
+        }
+        if (eff.bonusDmgPerDebuffPct && target.statuses.length > 0) {
+          baseAmt = Math.round(baseAmt * (1 + (eff.bonusDmgPerDebuffPct * target.statuses.length) / 100));
+        }
         const elemPct = getEffectiveElemPct(caster, eff.element);
         const effRes = getEffectiveRes(target, eff.element);
-        const tauntBonus = eff.bonusDmgIfTaunted && hasStatus(target, 'taunt') ? eff.bonusDmgIfTaunted : 0;
         const rawDmg = calcElementalDamage(
-          eff.amount + tauntBonus,
+          baseAmt,
           elemPct,
           effRes,
           getEffectiveDamageBonusPct(caster),
@@ -2117,7 +2169,10 @@ export function previewSpellEffect(
       } else if (eff.kind === 'shield') {
         if (eff.target === 'ally' && !isAlly) continue;
         if (eff.target === 'summon' && (!isAlly || !target.isSummon)) continue;
-        ensureEntry(target, '#5dade2').parts.push(`+${calcScaledShield(eff.amount, caster.level)}🛡`);
+        const chargeBonus =
+          (eff.bonusPerCharge ? eff.bonusPerCharge * remainingCharges : 0) +
+          (spell.chargeShieldPerStack ? spell.chargeShieldPerStack * chargesConsumed : 0);
+        ensureEntry(target, '#5dade2').parts.push(`+${calcScaledShield(eff.amount + chargeBonus, caster.level)}🛡`);
       } else if (eff.kind === 'cleanse') {
         if (eff.target === 'ally' && !isAlly) continue;
         if (eff.target === 'summon' && (!isAlly || !target.isSummon)) continue;
@@ -2139,6 +2194,16 @@ export function previewSpellEffect(
         entry.push = sim;
         entry.totalDmg += sim.collisionDamage;
         entry.parts.push(`${eff.kind === 'pull' ? 'Pull' : 'Push'} ${steps}`);
+      } else if (eff.kind === 'push_to_puddle') {
+        if (isAlly) continue;
+        const dest = getPuddlePullTarget(state, targetPos, target.pos);
+        if (dest && !samePos(target.pos, dest)) {
+          const sim = simulateForcedMove(state, caster, target, eff.tiles, true, { originPos: dest });
+          const entry = ensureEntry(target, '#f7c948');
+          entry.push = sim;
+          entry.totalDmg += sim.collisionDamage;
+          entry.parts.push(`Pull ${eff.tiles} → Puddle`);
+        }
       } else if (eff.kind === 'charge') {
         if (isAlly) continue;
         const effRes = getEffectiveRes(target, eff.element);
@@ -2411,10 +2476,11 @@ export function castSpell(
               caster.vulnerableExtraPct ?? 0,
             );
             const res = applyDamageToUnit(carried, fallDmg, 'collision', events);
-            if (res.killed && carried.enemyKind) {
-              state.defeatedEnemies.push(carried.enemyKind);
+            if (res.killed) {
               triggerPoisonContagionOnDeath(state, carried, events);
+              handleUnitDeathEffects(state, carried, events, true);
             } else {
+              checkBossThresholdTriggers(state, carried, events);
               maybeTriggerBossPhase2(state, carried, events);
             }
           } else if (eff.allyShield) {
@@ -2487,7 +2553,15 @@ export function castSpell(
           const u = getUnitAt(state, c);
           if (u && u.alive && u.team !== caster.team) {
             const dmg = calcElementalDamage(eff.bonusDmg, getEffectiveElemPct(caster, 'fire'), getEffectiveRes(u, 'fire'), caster.damageBonusPct, hasStatus(u, 'vulnerable'));
-            applyDamageToUnit(u, dmg, 'fire', events, 'fire');
+            const r = applyDamageToUnit(u, dmg, 'fire', events, 'fire');
+            if (r.killed) {
+              releaseCarriedOnDeath(state, u);
+              triggerPoisonContagionOnDeath(state, u, events);
+              handleUnitDeathEffects(state, u, events, false);
+            } else {
+              checkBossThresholdTriggers(state, u, events);
+              maybeTriggerBossPhase2(state, u, events);
+            }
           }
         }
       }
@@ -2502,13 +2576,11 @@ export function castSpell(
     }
 
     if (eff.kind === 'push_to_puddle') {
-      const puddles = state.zones.filter((z) => z.kind === 'puddle' && z.cells.length > 0);
-      if (puddles.length > 0) {
-        const nearestCenter = puddles.flatMap((z) => z.cells).sort((a, b) => manhattan(targetPos, a) - manhattan(targetPos, b))[0];
-        for (const u of areaUnits) {
-          if (u.team !== caster.team && u.alive && !samePos(u.pos, nearestCenter)) {
-            applyForcedMove(state, caster, u, eff.tiles, true, events, { originPos: nearestCenter });
-          }
+      for (const u of areaUnits) {
+        if (u.team === caster.team || !u.alive) continue;
+        const dest = getPuddlePullTarget(state, targetPos, u.pos);
+        if (dest && !samePos(u.pos, dest)) {
+          applyForcedMove(state, caster, u, eff.tiles, true, events, { originPos: dest });
         }
       }
       continue;
@@ -2864,13 +2936,9 @@ export function castSpell(
           const dmg = effRes >= 100 ? 0 : Math.max(1, Math.round(s.value * Math.max(0, 1 - effRes / 100)));
           const res = applyDamageToUnit(target, dmg, 'poison', events, s.element);
           if (res.killed) {
-            clearGrappleLink(state, target);
             releaseCarriedOnDeath(state, target);
-            cleanupOwnerSummons(state, target.id, events);
-            if (target.team === 'enemy' && target.enemyKind) {
-              state.defeatedEnemies.push(target.enemyKind);
-            }
             triggerPoisonContagionOnDeath(state, target, events);
+            handleUnitDeathEffects(state, target, events, false);
           }
           if (eff.consumeTurn !== false) s.turnsLeft -= 1;
         }
@@ -2918,13 +2986,11 @@ export function castSpell(
           const dmg = effRes >= 100 ? 0 : Math.max(1, Math.round(rawDmg * auraMult));
           const res = applyDamageToUnit(target, dmg, eff.element, events, eff.element);
           if (res.killed) {
-            clearGrappleLink(state, target);
-            cleanupOwnerSummons(state, target.id, events);
-            if (target.team === 'enemy' && target.enemyKind) {
-              state.defeatedEnemies.push(target.enemyKind);
-            }
+            releaseCarriedOnDeath(state, target);
             triggerPoisonContagionOnDeath(state, target, events);
+            handleUnitDeathEffects(state, target, events, false);
           } else {
+            checkBossThresholdTriggers(state, target, events);
             maybeTriggerBossPhase2(state, target, events);
           }
         }

@@ -240,7 +240,7 @@ function describeEffectProse(e: SpellEffect): string {
     case 'all_reactions':
       return 'triggers all elemental puddle reactions in the area';
     case 'push_to_puddle':
-      return 'pulls enemies toward the nearest puddle';
+      return 'pulls enemies toward the clicked or nearest puddle';
     default:
       return assertNever(e);
   }
@@ -733,7 +733,7 @@ export function describeSpellEffects(
         lines.push({
           kind: 'effect',
           icon: '💨',
-          html: `Pulls enemies ${e.tiles} tile(s) toward the nearest puddle`,
+          html: `Pulls enemies ${e.tiles} tile(s) toward the clicked or nearest puddle (requires a puddle)`,
           aoeLabel,
         });
         break;

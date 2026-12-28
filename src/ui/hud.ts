@@ -1,5 +1,5 @@
 import { BIOMES, BIOME_TRAITS } from '../data/biomes.ts';
-import { getBossMechanicObjective } from '../data/bossMechanics.ts';
+import { getBossMechanicDetails, getBossMechanicObjective } from '../data/bossMechanics.ts';
 import { getSpellIconSvg } from './spellIcons.ts';
 import {
   describeSpellEffects,
@@ -64,6 +64,7 @@ import {
   type ExpeditionMap,
   type GearItem,
   type GearSlot,
+  type GridPos,
   type Hero,
   type HubMap,
   type HubNpc,
@@ -240,8 +241,20 @@ export class HudView {
         ? combat.units.find((u) => u.alive && u.isBoss && u.bossMechanic)
         : undefined;
     const bossObjText = bossObj ? getBossMechanicObjective(bossObj) : null;
+    const bossDetails = bossObj ? getBossMechanicDetails(bossObj) : null;
+    const bossTooltipHtml = bossDetails
+      ? `<div class="boss-mech-tooltip">
+          <div class="bmt-head">
+            <strong>${escapeHtml(bossDetails.name)}</strong>
+            <span class="bmt-status ${bossDetails.invulnerable ? 'invuln' : 'vuln'}">${escapeHtml(bossDetails.statusLabel)}</span>
+          </div>
+          <ul class="bmt-steps">${bossDetails.steps.map((st) => `<li>${escapeHtml(st)}</li>`).join('')}</ul>
+          ${bossDetails.progress ? `<div class="bmt-progress">${escapeHtml(bossDetails.progress)}</div>` : ''}
+          <div class="bmt-reward">${escapeHtml(bossDetails.reward)}</div>
+        </div>`
+      : '';
     const bossObjHtml = bossObjText
-      ? `<span class="pill boss-obj-chip ${bossObj?.bossMechanic?.invulnerable ? 'invuln' : ''}">🛡️ ${escapeHtml(bossObjText)}</span>`
+      ? `<span class="pill boss-obj-chip ${bossObj?.bossMechanic?.invulnerable ? 'invuln' : ''}">🛡️ ${escapeHtml(bossObjText)}${bossTooltipHtml}</span>`
       : '';
 
     this.topEl.innerHTML = `
@@ -382,9 +395,9 @@ export class HudView {
     }
   }
 
-  public setInspectUnit(unit: CombatUnit | null): void {
+  public setInspectUnit(unit: CombatUnit | null, tileInfo?: TileInspectInfo | null): void {
     let el = document.getElementById('unit-inspect-pill');
-    if (!unit) {
+    if (!unit && !tileInfo) {
       el?.remove();
       return;
     }
@@ -394,6 +407,17 @@ export class HudView {
       el.className = 'hover-card';
       document.getElementById('app')?.appendChild(el);
     }
+    if (!unit && tileInfo) {
+      el.innerHTML = `
+        <div class="hc-head">
+          <span class="hc-dot" style="background:${tileInfo.accent}"></span>
+          <strong class="hc-name">${escapeHtml(tileInfo.title)}</strong>
+        </div>
+        ${tileInfo.lines.map((l) => `<div class="hc-trait">${escapeHtml(l)}</div>`).join('')}
+      `;
+      return;
+    }
+    if (!unit) return;
     const isPlayer = unit.team === 'player';
     const dotColor = isPlayer ? '#16a34a' : '#dc2626';
     const roleBadge = unit.isBoss
@@ -486,6 +510,7 @@ export class HudView {
       <div class="hc-section">RES.%</div>
       <div class="hc-res-grid">${resGrid}</div>
       ${statusChips ? `<div class="hc-chips">${statusChips}</div>` : ''}
+      ${tileInfo ? `<div class="hc-trait" style="margin-top:6px;border-top:1px solid #2e3138;padding-top:5px;"><strong style="color:${tileInfo.accent}">${escapeHtml(tileInfo.title)}</strong>: ${escapeHtml(tileInfo.lines.join(' · '))}</div>` : ''}
       ${enemySpellsHtml}
     `;
     const pc = el.querySelector<HTMLCanvasElement>('#hc-portrait');
@@ -2268,7 +2293,7 @@ export class HudView {
             !readOnly &&
             (from.id === map.currentNodeId || (map.currentNodeId === null && false)) &&
             availableIds.has(to.id);
-          const stroke = isNext ? '#d97706' : isCompleted ? '#5a4326' : '#a88f68';
+          const stroke = isNext ? '#f59e0b' : isCompleted ? '#64748b' : '#3a3d45';
           const dash = isCompleted ? '' : 'stroke-dasharray="6 5"';
           const width = isNext ? '3.5' : isCompleted ? '3' : '2';
           return `<line x1="${sx(from)}" y1="${sy(from)}" x2="${sx(to)}" y2="${sy(to)}" stroke="${stroke}" stroke-width="${width}" ${dash} stroke-linecap="round" />`;
@@ -2295,7 +2320,7 @@ export class HudView {
         const fill = nodeBgColor(n.kind);
         const icon = nodeIcon(n.kind);
         const check = n.cleared
-          ? `<text x="${x + r * 0.68}" y="${y - r * 0.58}" text-anchor="middle" font-size="13" font-weight="bold" fill="#15803d">✓</text>`
+          ? `<text x="${x + r * 0.68}" y="${y - r * 0.58}" text-anchor="middle" font-size="13" font-weight="bold" fill="#4ade80">✓</text>`
           : '';
         const pulse = isAvailable
           ? `<circle class="node-pulse" cx="${x}" cy="${y}" r="${r + 5}" fill="none" stroke="#f59e0b" stroke-width="3" />`
@@ -2303,10 +2328,10 @@ export class HudView {
         return `
           <g class="${cls}" data-node="${n.id}">
             ${pulse}
-            <circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${isCurrent ? '#2563eb' : '#4a3720'}" stroke-width="${isCurrent ? 3.5 : 2.2}" />
+            <circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${isCurrent ? '#38bdf8' : '#4b505c'}" stroke-width="${isCurrent ? 3.5 : 2.2}" />
             <text x="${x}" y="${y + 6}" text-anchor="middle" font-size="${n.kind === 'boss' ? 20 : 16}">${icon}</text>
             ${check}
-            <text x="${x}" y="${y + r + 13}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#3a2c1a">${escapeHtml(n.title)}</text>
+            <text x="${x}" y="${y + r + 13}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#f3efe6">${escapeHtml(n.title)}</text>
           </g>
         `;
       })
@@ -2330,7 +2355,7 @@ export class HudView {
           ${hpStrip}
           <div class="expedition-wrap">
             <svg class="expedition-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
-              <rect x="0" y="0" width="${W}" height="${H}" rx="12" fill="#f3e7c9" stroke="#bfa474" stroke-width="2" />
+              <rect x="0" y="0" width="${W}" height="${H}" rx="12" fill="#181a1f" stroke="#3a3d45" stroke-width="2" />
               ${edgesSvg}
               ${nodesSvg}
             </svg>
@@ -2464,11 +2489,11 @@ function nodeIcon(kind: MapNodeKind): string {
 }
 
 function nodeBgColor(kind: MapNodeKind): string {
-  if (kind === 'boss') return '#fde68a';
-  if (kind === 'elite') return '#fecaca';
-  if (kind === 'campfire') return '#fed7aa';
-  if (kind === 'event') return '#e9d5ff';
-  return '#fef9c3';
+  if (kind === 'boss') return '#422006';
+  if (kind === 'elite') return '#450a0a';
+  if (kind === 'campfire') return '#431407';
+  if (kind === 'event') return '#2e1065';
+  return '#1e293b';
 }
 
 function buildPartyHpStrip(
@@ -2558,6 +2583,87 @@ function buildDofusSpellTooltip(
       <div class="dc-foot">Drag to reorder in spell bar</div>
     </div>
   `;
+}
+
+export interface TileInspectInfo {
+  title: string;
+  accent: string;
+  lines: string[];
+}
+
+export function getTileInspectInfo(state: CombatState, pos: GridPos): TileInspectInfo | null {
+  const tile = state.tiles[pos.y]?.[pos.x];
+  const lines: string[] = [];
+  let title = '';
+  let accent = '#94a3b8';
+
+  if (tile === 'mud') {
+    title = 'Mud';
+    accent = '#a16207';
+    lines.push('Costs 2 MP to enter.');
+  } else if (tile === 'hazard') {
+    switch (state.biomeHazardKind) {
+      case 'briar':
+        title = 'Briar';
+        accent = '#65a30d';
+        lines.push('Costs 2 MP to enter.');
+        break;
+      case 'acid':
+        title = 'Acid Pool';
+        accent = '#84cc16';
+        lines.push('On enter: 6% max HP Water damage + Poison (1t).');
+        break;
+      case 'slag':
+        title = 'Molten Slag';
+        accent = '#f97316';
+        lines.push('End of turn: 8% max HP Fire damage.');
+        break;
+      case 'chill':
+        title = 'Frost Tile';
+        accent = '#38bdf8';
+        lines.push('On enter: -1 MP (1t).');
+        break;
+      case 'fissure':
+        title = 'Fissure';
+        accent = '#a855f7';
+        lines.push('Push into void deals +50% collision damage.');
+        break;
+      case 'roots':
+        title = 'Tangled Roots';
+        accent = '#22c55e';
+        lines.push('+1 MP & +1 AP tackle penalty while locked.');
+        break;
+      case 'blight':
+        title = 'Blight';
+        accent = '#eab308';
+        lines.push('End of turn: Vulnerable (+20% dmg taken, 1t).');
+        break;
+      case undefined:
+      default:
+        title = 'Hazard Tile';
+        accent = '#f97316';
+        lines.push('Special biome hazard.');
+        break;
+    }
+  } else if (tile === 'water') {
+    title = 'Water';
+    accent = '#38bdf8';
+    lines.push('Blocks movement. Does not block Line of Sight.');
+  }
+
+  for (const z of state.zones) {
+    if (!z.cells.some((c) => c.x === pos.x && c.y === pos.y)) continue;
+    if (z.kind === 'trap' && z.ownerTeam !== 'player') continue;
+    const kindLabel = z.kind === 'glyph' ? 'Glyph' : z.kind === 'puddle' ? 'Puddle' : 'Trap';
+    if (!title) {
+      title = z.name;
+      accent = z.color;
+    }
+    lines.push(`${z.name} (${kindLabel}, ${z.turnsLeft}t)`);
+  }
+
+  if (!title) return null;
+  return { title, accent, lines };
 }
 
 function escapeHtml(s: string): string {

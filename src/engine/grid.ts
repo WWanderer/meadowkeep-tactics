@@ -147,7 +147,7 @@ export function hasLineOfSight(
 
   const blockers = new Set<string>();
   for (const u of units) {
-    if (!u.alive) continue;
+    if (!u.alive || (u.invisibleTurns ?? 0) > 0 || u.carriedById) continue;
     if (samePos(u.pos, from) || samePos(u.pos, to)) continue;
     blockers.add(posKey(u.pos));
   }

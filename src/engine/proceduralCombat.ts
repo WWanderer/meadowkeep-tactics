@@ -336,6 +336,15 @@ export function onBossTurnStartMechanic(
 ): void {
   const m = boss.bossMechanic;
   if (!m) return;
+  if (m.invulnerable && m.id === 'soul_totems') {
+    if (!state.units.some((u) => u.alive && u.bossAddKind === 'soul_totem')) {
+      breakBossInvulnerability(boss, 'All Soul Totems destroyed', events);
+    }
+  } else if (m.invulnerable && m.id === 'blood_tether') {
+    if (!state.units.some((u) => u.alive && u.bossAddKind === 'blood_tether')) {
+      breakBossInvulnerability(boss, 'Blood Tether broken', events);
+    }
+  }
   if (m.id === 'blood_tether' && state.units.some((u) => u.alive && u.bossAddKind === 'blood_tether')) {
     boss.ap = Math.max(1, boss.ap - 1);
   }

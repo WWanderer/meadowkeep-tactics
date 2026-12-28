@@ -79,7 +79,7 @@ import {
   type MysteryEvent,
   type SaveState,
 } from './types.ts';
-import { HudView } from './ui/hud.ts';
+import { getTileInspectInfo, HudView } from './ui/hud.ts';
 
 class GameApp {
   private save: SaveState;
@@ -122,6 +122,7 @@ class GameApp {
   private hoveredTimelineUnitId: string | null = null;
   private hoveredBoardUnitId: string | null = null;
   private enemyActing = false;
+  private outcomeHandled = false;
   private runToken = 0;
 
   // Visual effects
@@ -534,12 +535,13 @@ class GameApp {
   }
 
   private updateInspectPillForUnit(unitId: string | null): void {
-    if (!this.combat || !unitId) {
+    if (!this.combat) {
       this.hud.setInspectUnit(null);
       return;
     }
-    const u = this.combat.units.find((x) => x.id === unitId && x.alive);
-    this.hud.setInspectUnit(u ?? null);
+    const tileInfo = this.hoverCell ? getTileInspectInfo(this.combat, this.hoverCell) : null;
+    const u = unitId ? this.combat.units.find((x) => x.id === unitId && x.alive) : undefined;
+    this.hud.setInspectUnit(u ?? null, tileInfo);
   }
 
   private openModal(fn: () => void, locked = false): void {
@@ -791,6 +793,7 @@ class GameApp {
   private startRoom(roomIndex: number, opts?: DungeonRoomOptions): void {
     this.mode = 'combat';
     this.enemyActing = false;
+    this.outcomeHandled = false;
     this.selectedSpellId = null;
     this.selectedPrepHeroId = null;
     this.hoveredTimelineUnitId = null;
@@ -832,6 +835,7 @@ class GameApp {
     this.activeEvent = null;
     this.pendingMapOpen = false;
     this.enemyActing = false;
+    this.outcomeHandled = false;
     this.mode = 'hub';
     this.runBlessings = [];
     this.runUsedArenas = [];
@@ -868,12 +872,20 @@ class GameApp {
       this.hud.showTurnBanner(`Round ${this.combat.round} — ${active.name}'s Turn`, Boolean(active.isBoss));
     }
     this.refreshHud();
+    if (this.checkPostActionOutcome()) return;
     this.maybeTriggerEnemyTurn();
   }
 
   private handleCombatClick(cell: GridPos): void {
     const state = this.combat;
-    if (!state || !inBounds(cell, state.width, state.height)) return;
+    if (!state) return;
+    if (!inBounds(cell, state.width, state.height)) {
+      if (this.selectedSpellId) {
+        this.selectedSpellId = null;
+        this.refreshHud();
+      }
+      return;
+    }
 
     if (state.phase === 'prep') {
       const clickedHero = getUnitAt(state, cell);
@@ -910,12 +922,11 @@ class GameApp {
       const res = castSpell(state, active.id, this.selectedSpellId, cell);
       if (res.ok) {
         this.processCombatEvents(res.events);
-        const spell = getScaledSpell(this.selectedSpellId, active.spellRanks?.[this.selectedSpellId] ?? 1);
-        if (active.ap < (spell?.apCost ?? 99) || (active.cooldowns[this.selectedSpellId] ?? 0) > 0) {
-          this.selectedSpellId = null;
-        }
+        this.selectedSpellId = null;
+        this.handleAfterPlayerAction();
+      } else if (res.reason === 'Out of range') {
+        this.selectedSpellId = null;
         this.refreshHud();
-        this.checkPostActionOutcome();
       } else if (res.reason) {
         this.hud.showToast(res.reason);
       }
@@ -927,7 +938,19 @@ class GameApp {
     if (moveRes.ok) {
       this.sound.play('step');
       this.processCombatEvents(moveRes.events);
+      this.handleAfterPlayerAction();
+    }
+  }
+
+  private handleAfterPlayerAction(): void {
+    this.refreshHud();
+    if (this.checkPostActionOutcome()) return;
+    if (this.combat && this.combat.phase === 'active' && !getActiveUnit(this.combat)) {
+      const events = endTurn(this.combat);
+      this.processCombatEvents(events);
       this.refreshHud();
+      if (this.checkPostActionOutcome()) return;
+      this.maybeTriggerEnemyTurn();
     }
   }
 
@@ -939,11 +962,12 @@ class GameApp {
     const events = endTurn(this.combat);
     this.sound.play('turn');
     this.processCombatEvents(events);
+    this.refreshHud();
+    if (this.checkPostActionOutcome()) return;
     const next = getActiveUnit(this.combat);
     if (next) {
       this.hud.showTurnBanner(`Round ${this.combat.round} — ${next.name}'s Turn`, Boolean(next.isBoss));
     }
-    this.refreshHud();
     this.maybeTriggerEnemyTurn();
   }
 
@@ -990,14 +1014,21 @@ class GameApp {
       await sleep(420);
     }
 
-    if (token !== this.runToken || !this.combat || this.combat.phase !== 'active') {
+    if (token !== this.runToken || !this.combat) {
       this.enemyActing = false;
+      return;
+    }
+    if (this.combat.phase !== 'active') {
+      this.enemyActing = false;
+      this.refreshHud();
+      this.checkPostActionOutcome();
       return;
     }
     const events = endTurn(this.combat);
     this.processCombatEvents(events);
     this.enemyActing = false;
     this.refreshHud();
+    if (this.checkPostActionOutcome()) return;
 
     const next = getActiveUnit(this.combat);
     if (next && (next.team === 'enemy' || next.isSummon) && this.combat.phase === 'active') {
@@ -1009,35 +1040,53 @@ class GameApp {
 
   private checkPostActionOutcome(): boolean {
     if (!this.combat) return false;
+    if (this.outcomeHandled) return true;
     if (this.combat.phase === 'victory') {
+      this.outcomeHandled = true;
+      this.enemyActing = false;
       this.sound.play('victory');
       const state = this.combat;
-      const rewards = calcRoomRewards(state);
-      this.save.gold += rewards.gold;
-      this.runGold += rewards.gold;
-      this.runXp += rewards.xp;
-      const levelUps = grantRosterXp(this.save, rewards.xp).map((l) => `${l.name} Lv.${l.newLevel}`);
-      if (rewards.loot) {
-        this.save.inventory.push(rewards.loot);
-        this.runLoot.push(rewards.loot);
-      }
-      addMaterials(this.save, rewards.materials);
-      for (const [k, v] of Object.entries(rewards.materials)) {
-        const id = k as MaterialId;
-        if (typeof v === 'number' && v > 0) {
-          this.runMaterials[id] = (this.runMaterials[id] ?? 0) + v;
+      let gold = 0;
+      let xp = 0;
+      let loot: GearItem | null = null;
+      let materials: Partial<Record<MaterialId, number>> = {};
+      let levelUps: string[] = [];
+      try {
+        const rewards = calcRoomRewards(state);
+        gold = rewards.gold;
+        xp = rewards.xp;
+        loot = rewards.loot;
+        materials = rewards.materials;
+        this.save.gold += gold;
+        this.runGold += gold;
+        this.runXp += xp;
+        levelUps = grantRosterXp(this.save, xp).map((l) => `${l.name} Lv.${l.newLevel}`);
+        if (loot) {
+          this.save.inventory.push(loot);
+          this.runLoot.push(loot);
         }
-      }
-      recordKillsForQuests(this.save, state.defeatedEnemies);
-      this.runKills += state.defeatedEnemies.length;
-      this.runHeroHp = applyPostFightRecovery(this.runHeroHp, this.save.party, this.runBlessings, state);
-      if (this.expeditionMap) {
-        markCurrentNodeCleared(this.expeditionMap);
+        addMaterials(this.save, materials);
+        for (const [k, v] of Object.entries(materials)) {
+          const id = k as MaterialId;
+          if (typeof v === 'number' && v > 0) {
+            this.runMaterials[id] = (this.runMaterials[id] ?? 0) + v;
+          }
+        }
+        recordKillsForQuests(this.save, state.defeatedEnemies);
+        this.runKills += state.defeatedEnemies.length;
+        this.runHeroHp = applyPostFightRecovery(this.runHeroHp, this.save.party, this.runBlessings, state);
+        if (this.expeditionMap) {
+          markCurrentNodeCleared(this.expeditionMap);
+        }
+        if (state.isBossRoom) {
+          recordDungeonClearForQuests(this.save);
+        }
+        persistSave(this.save);
+      } catch {
+        // Always open the end-of-fight modal even if reward/save persistence fails
       }
 
       if (state.isBossRoom) {
-        recordDungeonClearForQuests(this.save);
-        persistSave(this.save);
         this.openModal(
           () =>
             this.hud.openRunSummary(
@@ -1053,7 +1102,6 @@ class GameApp {
           true,
         );
       } else {
-        persistSave(this.save);
         this.pendingMapOpen = true;
         const choices = rollBlessingChoices(this.runBlessings.map((b) => b.id));
         this.openModal(
@@ -1062,12 +1110,12 @@ class GameApp {
               state.roomIndex + 1,
               state.totalRooms,
               choices,
-              rewards.gold,
-              rewards.xp,
-              rewards.loot,
+              gold,
+              xp,
+              loot,
               levelUps,
               undefined,
-              rewards.materials,
+              materials,
             ),
           true,
         );
@@ -1076,12 +1124,18 @@ class GameApp {
     }
 
     if (this.combat.phase === 'defeat') {
+      this.outcomeHandled = true;
+      this.enemyActing = false;
       this.sound.play('defeat');
       const state = this.combat;
-      // Record kills from enemies defeated before wipe
-      recordKillsForQuests(this.save, state.defeatedEnemies);
-      this.runKills += state.defeatedEnemies.length;
-      persistSave(this.save);
+      try {
+        // Record kills from enemies defeated before wipe
+        recordKillsForQuests(this.save, state.defeatedEnemies);
+        this.runKills += state.defeatedEnemies.length;
+        persistSave(this.save);
+      } catch {
+        // Always open the defeat summary modal even if save persistence fails
+      }
       this.openModal(
         () =>
           this.hud.openRunSummary(

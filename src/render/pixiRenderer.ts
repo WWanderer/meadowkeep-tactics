@@ -597,16 +597,19 @@ export class PixiRenderer {
     // Path MP / tackle cost pill
     if (data.hoverPath && data.hoverPath.length > 0 && data.activeUnitId) {
       const endSc = gridToScreen(data.hoverPath[data.hoverPath.length - 1], iso);
-      const pathCost = getPathMoveCost(data.hoverPath, state.tiles);
+      const pathCost = getPathMoveCost(data.hoverPath, state.tiles, state.biomeHazardKind);
       const hasMud = data.hoverPath.some((pt) => state.tiles[pt.y]?.[pt.x] === 'mud');
-      const mudTag = hasMud ? ' (Mud)' : '';
+      const hasBriar =
+        state.biomeHazardKind === 'briar' &&
+        data.hoverPath.some((pt) => state.tiles[pt.y]?.[pt.x] === 'hazard');
+      const terrainTag = hasMud && hasBriar ? ' (Mud/Briar)' : hasMud ? ' (Mud)' : hasBriar ? ' (Briar)' : '';
       const lock = data.hoverLock;
       const sx = this.iso.originX + endSc.x;
       const sy = this.iso.originY + endSc.y - 22;
       if (lock && (lock.mpTax > 0 || lock.apTax > 0)) {
-        this.labels.addPill(sx, sy, `${pathCost + lock.mpTax} MP${mudTag} · -${lock.apTax} AP`, '#2c1408', '#fde68a');
+        this.labels.addPill(sx, sy, `${pathCost + lock.mpTax} MP${terrainTag} · -${lock.apTax} AP`, '#2c1408', '#fde68a');
       } else {
-        this.labels.addPill(sx, sy, `${pathCost} MP${mudTag}`, '#0f4c45', '#ccfbf1');
+        this.labels.addPill(sx, sy, `${pathCost} MP${terrainTag}`, '#0f4c45', '#ccfbf1');
       }
     }
 

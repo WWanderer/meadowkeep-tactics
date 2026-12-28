@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BLESSINGS } from '../src/data/blessings.ts';
+import {
+  BOSS_MECHANIC_ORDER,
+  createBossMechanicState,
+  getBossMechanicDetails,
+} from '../src/data/bossMechanics.ts';
 import { CLASS_ELEMENTS, createAllHeroes, createStarterParty } from '../src/data/classes.ts';
 import { ENEMIES } from '../src/data/enemies.ts';
 import { CRAFTING_RECIPES, ITEM_TEMPLATES, rollItemInstance } from '../src/data/items.ts';
@@ -15,6 +20,7 @@ import {
   canCastSpell,
   castSpell,
   endTurn,
+  getActiveUnit,
   getAuraDamageDealtMult,
   getAuraDamageTakenMult,
   getBerserkerPassive,
@@ -28,6 +34,7 @@ import {
   previewSpellEffect,
   rollResourceDrain,
   startCombat,
+  triggerPuddlesAtPos,
 } from '../src/engine/combat.ts';
 import {
   calcEnemyGuile,
@@ -81,6 +88,14 @@ import { ELEMENT_ORDER, type CombatEvent, type CombatState, type TileType } from
 
 function emptyTiles(w: number, h: number): TileType[][] {
   return Array.from({ length: h }, () => Array.from({ length: w }, () => 'floor'));
+}
+
+function resetArena(state: CombatState, w = 11, h = 11): void {
+  state.tiles = emptyTiles(w, h);
+  state.width = w;
+  state.height = h;
+  state.zones = [];
+  state.biomeHazardKind = undefined;
 }
 
 function parkOtherUnits(state: CombatState, keepIds: string[]): void {
@@ -204,7 +219,7 @@ describe('Task 1: elemental engine, Guile & characteristics', () => {
 
     // Deterministic zero-drain test via combat log emission
     const state: CombatState = generateDungeonRoom(0, createStarterParty(), []);
-    state.tiles = emptyTiles(11, 11);
+    resetArena(state, 11, 11);
     const hero = state.units.find((u) => u.classId === 'paladin')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
     parkOtherUnits(state, [hero.id, enemy.id]);
@@ -547,7 +562,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
 
   it('triggers Traps on push and Glyphs at turn start with friendly fire ON', () => {
     const state = generateDungeonRoom(0, createStarterParty(), []);
-    state.tiles = emptyTiles(state.width, state.height);
+    resetArena(state, state.width, state.height);
     const archer = state.units.find((u) => u.classId === 'archer')!;
     const berserker = state.units.find((u) => u.classId === 'berserker')!;
     const healer = state.units.find((u) => u.classId === 'healer')!;
@@ -556,6 +571,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     archer.level = 9; // unlocks Blaze Trap
     healer.level = 9; // unlocks Sanctuary Glyph
     parkOtherUnits(state, [archer.id, berserker.id, healer.id, enemy.id]);
+    healer.pos = { x: 1, y: 1 };
     archer.pos = { x: 2, y: 5 };
     berserker.pos = { x: 2, y: 4 };
     enemy.pos = { x: 3, y: 5 };
@@ -611,6 +627,8 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
 
     // Venomcraft: poison value * 1.5, duration +1
     parkOtherUnits(state, [archer.id, healer.id, assassin.id, enemy.id]);
+    archer.pos = { x: 1, y: 1 };
+    healer.pos = { x: 1, y: 2 };
     assassin.pos = { x: 3, y: 4 };
     enemy.pos = { x: 5, y: 4 };
     enemy.hp = 200;
@@ -726,7 +744,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
 
     // Focus-fire lethal AI picks low-HP archer over full-HP tank
     const aiState = generateDungeonRoom(0, lv1, []);
-    aiState.tiles = emptyTiles(11, 11);
+    resetArena(aiState, 11, 11);
     startCombat(aiState);
     const enemy = aiState.units.find((u) => u.team === 'enemy' && u.enemyKind === 'wooling')!;
     const tank = aiState.units.find((u) => u.classId === 'paladin')!;
@@ -734,6 +752,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     for (const o of aiState.units) {
       if (o.team === 'player' && o.id !== tank.id && o.id !== archer.id) o.alive = false;
     }
+    parkOtherUnits(aiState, [enemy.id, tank.id, archer.id]);
     enemy.pos = { x: 5, y: 5 };
     enemy.ap = 6;
     tank.pos = { x: 4, y: 5 };
@@ -830,7 +849,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     for (const h of all) h.level = 6;
     // Paladin Righteous Charge + Taunt
     const tState = generateDungeonRoom(0, all.slice(0, 4), []);
-    tState.tiles = emptyTiles(11, 11);
+    resetArena(tState, 11, 11);
     startCombat(tState);
     const tank = tState.units.find((u) => u.classId === 'paladin')!;
     const archer = tState.units.find((u) => u.classId === 'archer')!;
@@ -838,6 +857,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     for (const u of tState.units) {
       if (u.id !== tank.id && u.id !== archer.id && u.id !== tEnemy.id) u.alive = false;
     }
+    archer.pos = { x: 1, y: 1 };
     tank.pos = { x: 2, y: 5 };
     tank.ap = 6;
     tEnemy.pos = { x: 5, y: 5 };
@@ -859,7 +879,7 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
 
     // Artificer Turret + Overclock explosion & Kael Submission grapple
     const state = generateDungeonRoom(0, all.slice(4, 8), []);
-    state.tiles = emptyTiles(11, 11);
+    resetArena(state, 11, 11);
     startCombat(state);
     const tink = state.units.find((u) => u.classId === 'artificer')!;
     const kael = state.units.find((u) => u.classId === 'martial')!;
@@ -911,10 +931,11 @@ describe('Doc 03: new classes & 7 engine primitives', () => {
     const assassin = all.find((h) => h.classId === 'assassin')!;
     assassin.level = 17;
     const state = generateDungeonRoom(0, [assassin], []);
-    state.tiles = emptyTiles(11, 11);
+    resetArena(state, 11, 11);
     startCombat(state);
     const nyx = state.units.find((u) => u.classId === 'assassin')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
+    parkOtherUnits(state, [nyx.id, enemy.id]);
     nyx.pos = { x: 4, y: 5 };
     enemy.pos = { x: 6, y: 5 };
     enemy.hp = 200;
@@ -949,10 +970,11 @@ describe('Doc 03: new classes & 7 engine primitives', () => {
     const assassin = all.find((h) => h.classId === 'assassin')!;
     assassin.level = 17;
     const state = generateDungeonRoom(0, [assassin], []);
-    state.tiles = emptyTiles(11, 11);
+    resetArena(state, 11, 11);
     startCombat(state);
     const nyx = state.units.find((u) => u.classId === 'assassin')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
+    parkOtherUnits(state, [nyx.id, enemy.id]);
     nyx.pos = { x: 2, y: 5 };
     enemy.pos = { x: 3, y: 5 };
     enemy.hp = 200;
@@ -976,10 +998,11 @@ describe('Doc 03: new classes & 7 engine primitives', () => {
     const assassin = all.find((h) => h.classId === 'assassin')!;
     assassin.level = 9;
     const state = generateDungeonRoom(0, [assassin], []);
-    state.tiles = emptyTiles(11, 11);
+    resetArena(state, 11, 11);
     startCombat(state);
     const nyx = state.units.find((u) => u.classId === 'assassin')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
+    parkOtherUnits(state, [nyx.id, enemy.id]);
     nyx.pos = { x: 2, y: 5 };
     enemy.pos = { x: 5, y: 5 };
     enemy.hp = 300;
@@ -1013,10 +1036,11 @@ describe('Doc 03: new classes & 7 engine primitives', () => {
     const placer = all.find((h) => h.classId === 'placer')!;
     placer.level = 4;
     const state = generateDungeonRoom(0, [placer], []);
-    state.tiles = emptyTiles(11, 11);
+    resetArena(state, 11, 11);
     startCombat(state);
     const roa = state.units.find((u) => u.classId === 'placer')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
+    parkOtherUnits(state, [roa.id, enemy.id]);
     roa.pos = { x: 3, y: 5 };
     enemy.pos = { x: 4, y: 5 };
     enemy.hp = 200;
@@ -1050,10 +1074,11 @@ describe('Doc 03: new classes & 7 engine primitives', () => {
     const ss = all.find((h) => h.classId === 'spellsword')!;
     ss.level = 17;
     const state = generateDungeonRoom(0, [ss], []);
-    state.tiles = emptyTiles(11, 11);
+    resetArena(state, 11, 11);
     startCombat(state);
     const soren = state.units.find((u) => u.classId === 'spellsword')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
+    parkOtherUnits(state, [soren.id, enemy.id]);
     soren.pos = { x: 3, y: 5 };
     enemy.pos = { x: 4, y: 5 };
     enemy.hp = 300;
@@ -1076,10 +1101,11 @@ describe('Doc 03: new classes & 7 engine primitives', () => {
     const alch = all.find((h) => h.classId === 'alchemist')!;
     alch.level = 17;
     const state = generateDungeonRoom(0, [alch], []);
-    state.tiles = emptyTiles(11, 11);
+    resetArena(state, 11, 11);
     startCombat(state);
     const lyra = state.units.find((u) => u.classId === 'alchemist')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
+    parkOtherUnits(state, [lyra.id, enemy.id]);
     lyra.pos = { x: 2, y: 5 };
     enemy.pos = { x: 5, y: 5 };
     enemy.hp = 300;
@@ -1145,12 +1171,13 @@ describe('Doc 03: new classes & 7 engine primitives', () => {
     const assassin = all.find((h) => h.classId === 'assassin')!;
     assassin.level = 15;
     const state = generateDungeonRoom(0, [assassin], []);
-    state.tiles = emptyTiles(11, 11);
+    resetArena(state, 11, 11);
     startCombat(state);
     const nyx = state.units.find((u) => u.classId === 'assassin')!;
     const enemies = state.units.filter((u) => u.team === 'enemy');
     const e1 = enemies[0];
     const e2 = enemies[1];
+    parkOtherUnits(state, [nyx.id, e1.id, e2.id]);
     nyx.pos = { x: 2, y: 5 };
     e1.pos = { x: 4, y: 5 };
     e2.pos = { x: 5, y: 5 }; // adjacent (Manhattan 1 <= 2)
@@ -1185,12 +1212,17 @@ describe('Doc 03: new classes & 7 engine primitives', () => {
     const all = createAllHeroes();
     for (const h of all) h.level = 6;
     const state = generateDungeonRoom(0, all.slice(0, 4), []);
-    state.tiles = emptyTiles(11, 11);
+    resetArena(state, 11, 11);
     startCombat(state);
     const berserker = state.units.find((u) => u.classId === 'berserker')!;
     const paladin = state.units.find((u) => u.classId === 'paladin')!;
     const archer = state.units.find((u) => u.classId === 'archer')!;
     const enemy = state.units.find((u) => u.team === 'enemy')!;
+    parkOtherUnits(state, [berserker.id, paladin.id, archer.id, enemy.id]);
+    berserker.pos = { x: 2, y: 5 };
+    paladin.pos = { x: 4, y: 5 };
+    archer.pos = { x: 6, y: 5 };
+    enemy.pos = { x: 7, y: 5 };
 
     // 1. Berserker missing-HP passive caps at 25% HP (+45% dmg, -30% taken)
     berserker.hp = berserker.maxHp;
@@ -1239,5 +1271,341 @@ describe('Doc 03: new classes & 7 engine primitives', () => {
     const pHeal = SPELLS.paladin_lay_on_hands.effects.find((e) => e.kind === 'heal');
     const hHeal = SPELLS.healer_radiant_word.effects.find((e) => e.kind === 'heal');
     expect(pHeal?.kind === 'heal' && hHeal?.kind === 'heal' && pHeal.amount <= hHeal.amount).toBe(true);
+  });
+});
+
+describe('Bug-fix regressions', () => {
+  it('invisible unit does not block line of sight while visible unit does', () => {
+    const party = createStarterParty();
+    const state = generateDungeonRoom(0, party, []);
+    state.tiles = Array.from({ length: 10 }, () => Array.from({ length: 10 }, () => 'floor' as const));
+    state.width = 10;
+    state.height = 10;
+    const caster = state.units.find((u) => u.team === 'player')!;
+    const enemy = state.units.find((u) => u.team === 'enemy')!;
+    const blocker = state.units.find((u) => u.team === 'player' && u.id !== caster.id)!;
+    for (const u of state.units) {
+      u.alive = u.id === caster.id || u.id === enemy.id || u.id === blocker.id;
+    }
+    caster.pos = { x: 1, y: 5 };
+    blocker.pos = { x: 3, y: 5 };
+    enemy.pos = { x: 5, y: 5 };
+
+    blocker.invisibleTurns = 0;
+    expect(hasLineOfSight(caster.pos, enemy.pos, state.tiles, state.units)).toBe(false);
+
+    blocker.invisibleTurns = 2;
+    expect(hasLineOfSight(caster.pos, enemy.pos, state.tiles, state.units)).toBe(true);
+  });
+
+  it('berserker and paladin spell unlock levels match other classes', () => {
+    const heroes = createAllHeroes();
+    for (const hero of heroes) {
+      const elemental = hero.spellIds.slice(0, 15).map((id) => SPELLS[id].unlockLevel);
+      expect(elemental, `${hero.classId} elemental unlocks`).toEqual([
+        1, 1, 4, 9, 15,
+        1, 1, 4, 9, 15,
+        1, 1, 4, 9, 15,
+      ]);
+    }
+    for (const hero of heroes.filter((h) => h.classId === 'berserker' || h.classId === 'paladin')) {
+      const neutral = hero.spellIds.slice(15, 20).map((id) => SPELLS[id].unlockLevel);
+      expect(neutral, `${hero.classId} neutral unlocks`).toEqual([1, 2, 6, 12, 18]);
+    }
+  });
+
+  it('previewSpellEffect accounts for Arcane Charges on Spellsword spells', () => {
+    const spellsword = createAllHeroes().find((h) => h.classId === 'spellsword')!;
+    const state = generateDungeonRoom(0, [spellsword], []);
+    state.tiles = Array.from({ length: 12 }, () => Array.from({ length: 12 }, () => 'floor' as const));
+    state.width = 12;
+    state.height = 12;
+    startCombat(state);
+    const caster = state.units.find((u) => u.heroId === spellsword.id)!;
+    const enemy = state.units.find((u) => u.team === 'enemy')!;
+    for (const u of state.units) {
+      u.alive = u.id === caster.id || u.id === enemy.id;
+    }
+    caster.pos = { x: 2, y: 5 };
+    caster.ap = 6;
+    caster.buffs = [];
+    caster.statuses = [];
+    enemy.pos = { x: 5, y: 5 };
+    enemy.res.fire = 0;
+    enemy.buffs = [];
+    enemy.statuses = [];
+    enemy.eliteModifiers = [];
+    state.zones = [];
+    state.activeIndex = state.turnOrder.indexOf(caster.id);
+
+    const spell = getScaledSpell('spellsword_ember_sigil', 1)!;
+    caster.arcaneCharge = 0;
+    const preview0 = previewSpellEffect(state, caster, spell, enemy.pos);
+    const dmg0 = Number(preview0.find((p) => p.unitId === enemy.id)?.label.match(/~(\d+)/)?.[1] ?? 0);
+
+    caster.arcaneCharge = 1;
+    const preview1 = previewSpellEffect(state, caster, spell, enemy.pos);
+    const dmg1 = Number(preview1.find((p) => p.unitId === enemy.id)?.label.match(/~(\d+)/)?.[1] ?? 0);
+
+    expect(dmg0).toBeGreaterThan(0);
+    expect(dmg1).toBeGreaterThan(dmg0);
+  });
+
+  it('triggers defeat when last hero dies during endTurn or only a player summon remains', () => {
+    const heroData = createAllHeroes().find((h) => h.classId === 'summoner')!;
+    const state = generateDungeonRoom(0, [heroData], []);
+    resetArena(state, 11, 11);
+    startCombat(state);
+    const hero = state.units.find((u) => u.team === 'player')!;
+    const enemy = state.units.find((u) => u.team === 'enemy')!;
+    for (const u of state.units) {
+      u.alive = u.id === hero.id || u.id === enemy.id;
+    }
+    hero.pos = { x: 2, y: 5 };
+    hero.hp = 1;
+    hero.shield = 0;
+    hero.buffs = [];
+    hero.statuses = [];
+    hero.res.fire = 0;
+    enemy.pos = { x: 6, y: 5 };
+    enemy.buffs = [];
+    enemy.statuses = [];
+
+    // Even with a living player summon, all real heroes dead => defeat
+    const summon = { ...hero, id: 'summon_test', isSummon: true, alive: true, hp: 50, maxHp: 50 };
+    state.units.push(summon);
+    hero.alive = false;
+    hero.hp = 0;
+    state.phase = 'active';
+    state.activeIndex = state.turnOrder.indexOf(enemy.id);
+    endTurn(state);
+    expect(state.phase).toBe('defeat');
+
+    // Last living hero dying from poison on turn start during endTurn => defeat
+    summon.alive = false;
+    hero.alive = true;
+    hero.hp = 1;
+    hero.statuses = [{ kind: 'poison', value: 20, turnsLeft: 2, element: 'fire' }];
+    state.phase = 'active';
+    state.activeIndex = state.turnOrder.indexOf(enemy.id);
+    endTurn(state);
+    expect(hero.alive).toBe(false);
+    expect(state.phase).toBe('defeat');
+  });
+
+  it('returns clear unlock steps and reward for all 8 boss mechanics', () => {
+    const heroData = createAllHeroes().find((h) => h.classId === 'paladin')!;
+    const state = generateDungeonRoom(4, [heroData], [], { isBoss: true });
+    const boss = state.units.find((u) => u.isBoss)!;
+
+    for (const id of BOSS_MECHANIC_ORDER) {
+      boss.bossMechanic = createBossMechanicState(id, 'heroic');
+      const details = getBossMechanicDetails(boss);
+      expect(details, `details for ${id}`).not.toBeNull();
+      expect(details!.steps.length).toBeGreaterThan(0);
+      expect(details!.reward.length).toBeGreaterThan(0);
+    }
+    boss.bossMechanic = createBossMechanicState('collision_crack', 'heroic');
+    boss.bossMechanic.crackCount = 1;
+    expect(getBossMechanicDetails(boss)!.progress).toContain('1/2');
+  });
+
+  it('validates, previews, and pulls enemies toward a puddle with Stirring Draft', () => {
+    const alch = createAllHeroes().find((h) => h.classId === 'alchemist')!;
+    alch.level = 5;
+    const state = generateDungeonRoom(0, [alch], []);
+    resetArena(state, 11, 11);
+    startCombat(state);
+    const lyra = state.units.find((u) => u.classId === 'alchemist')!;
+    const enemy = state.units.find((u) => u.team === 'enemy')!;
+    parkOtherUnits(state, [lyra.id, enemy.id]);
+    lyra.pos = { x: 2, y: 5 };
+    lyra.ap = 6;
+    lyra.buffs = [];
+    lyra.statuses = [];
+    enemy.pos = { x: 6, y: 5 };
+    enemy.hp = 200;
+    enemy.maxHp = 200;
+    enemy.shield = 0;
+    enemy.buffs = [];
+    enemy.statuses = [];
+    enemy.eliteModifiers = [];
+    enemy.biomeTraitId = undefined;
+    state.activeIndex = state.turnOrder.indexOf(lyra.id);
+
+    const draft = getScaledSpell('alchemist_stir_draft', 1)!;
+    // Without a puddle, cast fails with a clear reason
+    const noPuddle = castSpell(state, lyra.id, 'alchemist_stir_draft', { x: 5, y: 5 });
+    expect(noPuddle.ok).toBe(false);
+    expect(noPuddle.reason).toBe('Requires an active puddle');
+
+    // Place a puddle at (4, 5)
+    state.zones.push({
+      id: 'puddle_test',
+      kind: 'puddle',
+      name: 'Fire Puddle',
+      ownerId: lyra.id,
+      ownerTeam: 'player',
+      color: '#ef4444',
+      cells: [{ x: 4, y: 5 }],
+      turnsLeft: 2,
+      effects: [],
+      element: 'fire',
+    });
+
+    const preview = previewSpellEffect(state, lyra, draft, { x: 5, y: 5 });
+    const enemyPrev = preview.find((p) => p.unitId === enemy.id);
+    expect(enemyPrev?.push?.to).toEqual({ x: 5, y: 5 });
+    expect(enemyPrev?.label).toContain('Pull 1');
+
+    const res = castSpell(state, lyra.id, 'alchemist_stir_draft', { x: 5, y: 5 });
+    expect(res.ok).toBe(true);
+    expect(enemy.pos).toEqual({ x: 5, y: 5 });
+  });
+
+  it('defeats remaining boss adds when boss dies so combat ends in victory', () => {
+    const heroData = createAllHeroes().find((h) => h.classId === 'paladin')!;
+    heroData.level = 10;
+    const state = generateDungeonRoom(4, [heroData], [], { isBoss: true });
+    resetArena(state, 11, 11);
+    startCombat(state);
+    const hero = state.units.find((u) => u.team === 'player')!;
+    const boss = state.units.find((u) => u.isBoss)!;
+    for (const u of state.units) {
+      u.alive = u.id === hero.id || u.id === boss.id;
+    }
+    hero.pos = { x: 4, y: 5 };
+    hero.ap = 6;
+    hero.buffs = [];
+    hero.statuses = [];
+    boss.pos = { x: 5, y: 5 };
+    boss.hp = 1;
+    boss.shield = 0;
+    boss.res.light = 0;
+    boss.bossMechanic = undefined;
+    boss.bossPhase = 2; // prevent phase 2 summon on lethal hit
+    boss.buffs = [];
+    boss.statuses = [];
+    const totem = {
+      ...boss,
+      id: 'totem_orphan',
+      name: 'Soul Totem',
+      isBoss: false,
+      bossAddKind: 'soul_totem' as const,
+      alive: true,
+      hp: 50,
+      maxHp: 50,
+      pos: { x: 9, y: 9 },
+    };
+    state.units.push(totem);
+    state.activeIndex = state.turnOrder.indexOf(hero.id);
+
+    const res = castSpell(state, hero.id, 'paladin_radiant_smite', boss.pos);
+    expect(res.ok).toBe(true);
+    expect(boss.alive).toBe(false);
+    expect(totem.alive).toBe(false);
+    expect(state.phase).toBe('victory');
+  });
+
+  it('advances turn cleanly when the active hero dies on their own turn', () => {
+    const heroes = createAllHeroes().slice(0, 2);
+    const state = generateDungeonRoom(0, heroes, []);
+    resetArena(state, 11, 11);
+    startCombat(state);
+    const [h1, h2] = state.units.filter((u) => u.team === 'player');
+    const enemy = state.units.find((u) => u.team === 'enemy')!;
+    for (const u of state.units) {
+      u.alive = u.id === h1.id || u.id === h2.id || u.id === enemy.id;
+    }
+    h1.pos = { x: 2, y: 5 };
+    h1.hp = 1;
+    h1.shield = 0;
+    h1.mp = 4;
+    h1.buffs = [];
+    h1.statuses = [];
+    h2.pos = { x: 8, y: 8 };
+    h2.hp = 100;
+    enemy.pos = { x: 9, y: 9 };
+    state.biomeHazardKind = 'acid';
+    state.tiles[5][3] = 'hazard';
+    state.activeIndex = state.turnOrder.indexOf(h1.id);
+
+    const mv = moveUnit(state, h1.id, { x: 3, y: 5 });
+    expect(mv.ok).toBe(true);
+    expect(h1.alive).toBe(false);
+    expect(state.phase).toBe('active');
+    expect(getActiveUnit(state)).toBeUndefined();
+
+    endTurn(state);
+    const next = getActiveUnit(state);
+    expect(next).toBeDefined();
+    expect(next!.alive).toBe(true);
+    expect(next!.id).not.toBe(h1.id);
+  });
+
+  it('breaks soul_totems invulnerability when last totem dies to puddle or ignite_puddles', () => {
+    const alch = createAllHeroes().find((h) => h.classId === 'alchemist')!;
+    alch.level = 10;
+    const state = generateDungeonRoom(4, [alch], [], { isBoss: true, difficulty: 'heroic' });
+    resetArena(state, 11, 11);
+    startCombat(state);
+    const lyra = state.units.find((u) => u.team === 'player')!;
+    const boss = state.units.find((u) => u.isBoss)!;
+    for (const u of state.units) {
+      u.alive = u.id === lyra.id || u.id === boss.id;
+    }
+    lyra.pos = { x: 2, y: 5 };
+    lyra.ap = 10;
+    lyra.buffs = [];
+    lyra.statuses = [];
+    boss.pos = { x: 8, y: 5 };
+    boss.bossMechanic = createBossMechanicState('soul_totems', 'heroic');
+    boss.bossMechanic.invulnerable = true;
+
+    const totem = {
+      ...boss,
+      id: 'totem_puddle',
+      name: 'Soul Totem',
+      isBoss: false,
+      bossMechanic: undefined,
+      bossAddKind: 'soul_totem' as const,
+      alive: true,
+      hp: 1,
+      maxHp: 50,
+      shield: 0,
+      res: { ...boss.res, fire: 0 },
+      buffs: [],
+      statuses: [],
+      pos: { x: 5, y: 5 },
+    };
+    state.units.push(totem);
+    state.zones.push({
+      id: 'puddle_kill',
+      kind: 'puddle',
+      name: 'Fire Puddle',
+      ownerId: lyra.id,
+      ownerTeam: 'player',
+      color: '#ef4444',
+      cells: [{ x: 5, y: 5 }],
+      turnsLeft: 2,
+      effects: [],
+      enemyEffects: [{ kind: 'damage', amount: 15, element: 'fire' }],
+      element: 'fire',
+    });
+
+    // Case 1: kill via puddle tick (applyZoneEffectsToUnit)
+    triggerPuddlesAtPos(state, totem, totem.pos, []);
+    expect(totem.alive).toBe(false);
+    expect(boss.bossMechanic.invulnerable).toBe(false);
+
+    // Case 2: kill via ignite_puddles (alchemist_flash_burn)
+    totem.alive = true;
+    totem.hp = 1;
+    boss.bossMechanic.invulnerable = true;
+    state.activeIndex = state.turnOrder.indexOf(lyra.id);
+    const burnRes = castSpell(state, lyra.id, 'alchemist_flash_burn', totem.pos);
+    expect(burnRes.ok).toBe(true);
+    expect(totem.alive).toBe(false);
+    expect(boss.bossMechanic.invulnerable).toBe(false);
   });
 });

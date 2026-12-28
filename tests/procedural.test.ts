@@ -21,6 +21,7 @@ import {
   checkBossMechanicTileTrigger,
   checkBossThresholdTriggers,
   onBossTurnStartMechanic,
+  spawnBossAdd,
 } from '../src/engine/proceduralCombat.ts';
 import { createAllHeroes, createStarterParty } from '../src/data/classes.ts';
 import { ELEMENT_ORDER, type ArenaSilhouette, type CombatEvent, type CombatState, type TileType } from '../src/types.ts';
@@ -123,6 +124,9 @@ describe('Design Doc 02: elite modifiers', () => {
     enemy.pos = { x: 5, y: 5 };
     enemy.eliteModifiers = ['juggernaut', 'bulwark'];
     enemy.shield = 0;
+    enemy.buffs = [];
+    enemy.statuses = [];
+    state.biomeHazardKind = undefined;
     startCombat(state);
 
     applyForcedMove(state, hero, enemy, 2, false, []);
@@ -201,6 +205,195 @@ describe('Design Doc 02: boss invulnerability mechanics', () => {
     }
     expect(boss.bossMechanic.invulnerable).toBe(false);
   });
+
+  it('resolves sacrificial_link only when Link Minion dies within 2 tiles of boss', () => {
+    const state = generateDungeonRoom(4, createStarterParty(), [], {
+      dungeonId: 'sunken_ossuary',
+      difficulty: 'heroic',
+      isBoss: true,
+    });
+    state.tiles = Array.from({ length: 12 }, () => Array.from({ length: 12 }, () => 'floor' as const));
+    state.width = 12;
+    state.height = 12;
+    state.zones = [];
+    state.biomeHazardKind = undefined;
+    startCombat(state);
+    const boss = state.units.find((u) => u.isBoss)!;
+    for (const u of state.units) {
+      u.alive = u.id === boss.id;
+    }
+    boss.pos = { x: 5, y: 5 };
+    boss.bossMechanic = createBossMechanicState('sacrificial_link', 'heroic');
+
+    const evs: CombatEvent[] = [];
+    const farMinion = spawnBossAdd(state, boss, 'link_minion', { x: 9, y: 5 }, evs);
+    farMinion.alive = false;
+    farMinion.hp = 0;
+    checkBossAddDeathMechanic(state, farMinion, evs);
+    expect(boss.bossMechanic.invulnerable).toBe(true);
+    const replacement = state.units.find((u) => u.alive && u.bossAddKind === 'link_minion')!;
+    expect(replacement).toBeDefined();
+
+    replacement.pos = { x: 7, y: 5 }; // distance 2
+    replacement.alive = false;
+    replacement.hp = 0;
+    checkBossAddDeathMechanic(state, replacement, evs);
+    expect(boss.bossMechanic.invulnerable).toBe(false);
+    expect(boss.bossMechanic.vulnerableTurnsLeft).toBe(BOSS_MECHANICS.sacrificial_link.vulnerableTurns);
+  });
+
+  it('rotates range_ward between close (>=4) and far (<=2) phases', () => {
+    const state = generateDungeonRoom(4, createStarterParty(), [], {
+      dungeonId: 'ashen_foundry',
+      difficulty: 'heroic',
+      isBoss: true,
+    });
+    state.tiles = Array.from({ length: 12 }, () => Array.from({ length: 12 }, () => 'floor' as const));
+    state.width = 12;
+    state.height = 12;
+    state.zones = [];
+    state.biomeHazardKind = undefined;
+    startCombat(state);
+    const boss = state.units.find((u) => u.isBoss)!;
+    const hero = state.units.find((u) => u.team === 'player')!;
+    for (const u of state.units) {
+      u.alive = u.id === boss.id || u.id === hero.id;
+    }
+    boss.pos = { x: 5, y: 5 };
+    boss.bossMechanic = createBossMechanicState('range_ward', 'heroic');
+    const evs: CombatEvent[] = [];
+
+    // Close ward: range 2 blocked, range 4 breaks
+    hero.pos = { x: 3, y: 5 };
+    applyDamageToUnit(boss, 20, 'fire', evs, 'fire', hero);
+    expect(boss.bossMechanic.invulnerable).toBe(true);
+    hero.pos = { x: 1, y: 5 };
+    applyDamageToUnit(boss, 20, 'fire', evs, 'fire', hero);
+    expect(boss.bossMechanic.invulnerable).toBe(false);
+
+    // Flip to far ward: range 4 blocked, range 2 breaks
+    boss.bossMechanic.invulnerable = true;
+    onBossTurnStartMechanic(state, boss, evs);
+    expect(boss.bossMechanic.rangeWardPhase).toBe('far');
+    hero.pos = { x: 1, y: 5 };
+    applyDamageToUnit(boss, 20, 'fire', evs, 'fire', hero);
+    expect(boss.bossMechanic.invulnerable).toBe(true);
+    hero.pos = { x: 3, y: 5 };
+    applyDamageToUnit(boss, 20, 'fire', evs, 'fire', hero);
+    expect(boss.bossMechanic.invulnerable).toBe(false);
+  });
+
+  it('breaks collision_crack via collision, 2x poison cracks, or unstable rune tile', () => {
+    const state = generateDungeonRoom(4, createStarterParty(), [], {
+      dungeonId: 'ashen_foundry',
+      difficulty: 'heroic',
+      isBoss: true,
+    });
+    state.tiles = Array.from({ length: 12 }, () => Array.from({ length: 12 }, () => 'floor' as const));
+    state.width = 12;
+    state.height = 12;
+    state.zones = [];
+    state.biomeHazardKind = undefined;
+    startCombat(state);
+    const boss = state.units.find((u) => u.isBoss)!;
+    boss.pos = { x: 5, y: 5 };
+    const evs: CombatEvent[] = [];
+
+    // 1. Instant break via collision damage
+    boss.bossMechanic = createBossMechanicState('collision_crack', 'heroic');
+    applyDamageToUnit(boss, 15, 'collision', evs);
+    expect(boss.bossMechanic.invulnerable).toBe(false);
+
+    // 2. Two poison cracks break invulnerability
+    boss.bossMechanic = createBossMechanicState('collision_crack', 'heroic');
+    applyDamageToUnit(boss, 10, 'poison', evs, 'fire');
+    expect(boss.bossMechanic.crackCount).toBe(1);
+    expect(boss.bossMechanic.invulnerable).toBe(true);
+    applyDamageToUnit(boss, 10, 'poison', evs, 'fire');
+    expect(boss.bossMechanic.invulnerable).toBe(false);
+
+    // 3. Stepping onto unstable rune breaks invulnerability
+    boss.bossMechanic = createBossMechanicState('collision_crack', 'heroic');
+    boss.bossMechanic.unstableRunePos = { ...boss.pos };
+    checkBossMechanicTileTrigger(state, boss, evs);
+    expect(boss.bossMechanic.invulnerable).toBe(false);
+  });
+
+  it('shatters crystalline_shell after exact hit count at 66% HP threshold', () => {
+    const state = generateDungeonRoom(4, createStarterParty(), [], {
+      dungeonId: 'obsidian_spire',
+      difficulty: 'heroic',
+      isBoss: true,
+    });
+    state.tiles = Array.from({ length: 12 }, () => Array.from({ length: 12 }, () => 'floor' as const));
+    state.width = 12;
+    state.height = 12;
+    state.zones = [];
+    state.biomeHazardKind = undefined;
+    startCombat(state);
+    const boss = state.units.find((u) => u.isBoss)!;
+    boss.pos = { x: 5, y: 5 };
+    boss.bossMechanic = createBossMechanicState('crystalline_shell', 'heroic');
+    boss.hp = Math.floor(boss.maxHp * 0.6);
+    const hpAtThreshold = boss.hp;
+    const evs: CombatEvent[] = [];
+
+    checkBossThresholdTriggers(state, boss, evs);
+    expect(boss.bossMechanic.invulnerable).toBe(true);
+    expect(boss.bossMechanic.shellHitsLeft).toBe(6);
+
+    for (let i = 0; i < 5; i++) {
+      applyDamageToUnit(boss, 20, 'fire', evs, 'fire');
+    }
+    expect(boss.bossMechanic.shellHitsLeft).toBe(1);
+    expect(boss.bossMechanic.invulnerable).toBe(true);
+    expect(boss.hp).toBe(hpAtThreshold);
+
+    applyDamageToUnit(boss, 20, 'fire', evs, 'fire');
+    expect(boss.bossMechanic.shellHitsLeft).toBe(0);
+    expect(boss.bossMechanic.invulnerable).toBe(false);
+  });
+
+  it('drains AP while blood_tether adds live and unlocks when both are defeated', () => {
+    const state = generateDungeonRoom(4, createStarterParty(), [], {
+      dungeonId: 'sunken_ossuary',
+      difficulty: 'heroic',
+      isBoss: true,
+    });
+    state.tiles = Array.from({ length: 12 }, () => Array.from({ length: 12 }, () => 'floor' as const));
+    state.width = 12;
+    state.height = 12;
+    state.zones = [];
+    state.biomeHazardKind = undefined;
+    startCombat(state);
+    const boss = state.units.find((u) => u.isBoss)!;
+    for (const u of state.units) {
+      u.alive = u.id === boss.id;
+    }
+    boss.pos = { x: 5, y: 5 };
+    boss.bossMechanic = createBossMechanicState('blood_tether', 'heroic');
+    boss.hp = Math.floor(boss.maxHp * 0.6);
+    const evs: CombatEvent[] = [];
+
+    checkBossThresholdTriggers(state, boss, evs);
+    expect(boss.bossMechanic.invulnerable).toBe(true);
+    const tethers = state.units.filter((u) => u.alive && u.bossAddKind === 'blood_tether');
+    expect(tethers.length).toBe(2);
+
+    boss.ap = 6;
+    onBossTurnStartMechanic(state, boss, evs);
+    expect(boss.ap).toBe(5);
+
+    tethers[0].alive = false;
+    tethers[0].hp = 0;
+    checkBossAddDeathMechanic(state, tethers[0], evs);
+    expect(boss.bossMechanic.invulnerable).toBe(true);
+
+    tethers[1].alive = false;
+    tethers[1].hp = 0;
+    checkBossAddDeathMechanic(state, tethers[1], evs);
+    expect(boss.bossMechanic.invulnerable).toBe(false);
+  });
 });
 
 describe('Design Doc 02: 9 non-rectangular procedural arenas', () => {
@@ -268,6 +461,9 @@ describe('Playtest fixes: summon adaptive element & rebalance', () => {
       Array.from({ length: state.width }, () => 'floor'),
     );
     const vUnit = state.units.find((u) => u.classId === 'summoner')!;
+    for (const u of state.units) {
+      if (u.id !== vUnit.id) u.pos = { x: 0, y: 0 };
+    }
     vUnit.pos = { x: 4, y: 4 };
     startCombat(state);
     state.activeIndex = state.turnOrder.indexOf(vUnit.id);
