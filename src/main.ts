@@ -310,7 +310,7 @@ class GameApp {
         }
       },
       onUpgradeSpell: (heroId, spellId) => {
-        const hero = this.save.party.find((h) => h.id === heroId);
+        const hero = (this.save.roster ?? this.save.party).find((h) => h.id === heroId);
         if (hero && upgradeHeroSpell(hero, spellId)) {
           persistSave(this.save);
           this.sound.play('heal');
@@ -320,7 +320,7 @@ class GameApp {
       },
       onRespecSpells: (heroId) => {
         if (this.mode === 'combat') return;
-        const hero = this.save.party.find((h) => h.id === heroId);
+        const hero = (this.save.roster ?? this.save.party).find((h) => h.id === heroId);
         if (hero) {
           resetHeroSpellRanks(hero);
           persistSave(this.save);
@@ -331,7 +331,7 @@ class GameApp {
       },
       onInvestChar: (heroId, stat, amount) => {
         if (this.mode === 'combat') return;
-        const hero = this.save.party.find((h) => h.id === heroId);
+        const hero = (this.save.roster ?? this.save.party).find((h) => h.id === heroId);
         if (hero && investCharacteristic(hero, stat, amount) > 0) {
           persistSave(this.save);
           this.sound.play('click');
@@ -340,7 +340,7 @@ class GameApp {
       },
       onRespecChars: (heroId) => {
         if (this.mode === 'combat') return;
-        const hero = this.save.party.find((h) => h.id === heroId);
+        const hero = (this.save.roster ?? this.save.party).find((h) => h.id === heroId);
         if (hero) {
           respecCharacteristics(hero);
           persistSave(this.save);
@@ -350,7 +350,7 @@ class GameApp {
         }
       },
       onReorderSpellBar: (heroId, newOrder) => {
-        const hero = this.save.party.find((h) => h.id === heroId);
+        const hero = (this.save.roster ?? this.save.party).find((h) => h.id === heroId);
         if (hero) {
           hero.spellBarOrder = newOrder;
           persistSave(this.save);

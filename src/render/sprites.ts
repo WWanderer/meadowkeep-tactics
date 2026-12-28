@@ -1,4 +1,4 @@
-import type { CombatUnit, HubNpc } from '../types.ts';
+import type { CombatUnit, HeroClassId, HubNpc } from '../types.ts';
 
 export interface UnitAnimState {
   facing: 1 | -1;
@@ -1555,6 +1555,30 @@ export function drawArticulatedSummon(
     drawAuraOverlays(ctx, time, vis.shield ?? 0, Boolean(vis.hasBuff), false);
     ctx.restore();
   }
+}
+
+/** Renders a razor-sharp HiDPI bust portrait of a hero for Roster/Sheet menus. */
+export function drawHeroPortrait(
+  canvas: HTMLCanvasElement,
+  hero: { classId: HeroClassId; color: string; accentColor: string },
+): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const size = 48;
+  canvas.width = size * dpr;
+  canvas.height = size * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, size, size);
+
+  const bg = ctx.createRadialGradient(24, 18, 4, 24, 24, 28);
+  bg.addColorStop(0, '#2c303a');
+  bg.addColorStop(1, '#16171a');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, size, size);
+
+  const anim = createDefaultAnim(1);
+  drawArticulatedHero(ctx, 24, 70, 1.32, hero.classId, hero.color, hero.accentColor, 0, false, anim);
 }
 
 /** Renders a razor-sharp HiDPI bust portrait of the active unit in the bottom-left HUD card. */

@@ -1,7 +1,13 @@
 import { BIOMES, BIOME_TRAITS } from '../data/biomes.ts';
 import { getBossMechanicObjective } from '../data/bossMechanics.ts';
 import { getSpellIconSvg } from './spellIcons.ts';
-import { CLASS_ELEMENTS } from '../data/classes.ts';
+import {
+  describeSpellEffects,
+  describeSpellSummary,
+  formatAoELabel,
+  renderSpellEffectsHtml,
+} from './spellDescribe.ts';
+import { CLASS_ELEMENTS, CLASS_INFO } from '../data/classes.ts';
 import { DIFFICULTIES, DIFFICULTY_ORDER, DUNGEON_ORDER, DUNGEONS } from '../data/dungeons.ts';
 import { ELITE_MODIFIERS } from '../data/eliteModifiers.ts';
 import {
@@ -44,9 +50,8 @@ import {
   getTotalSpellPointsForLevel,
   xpForNextLevel,
 } from '../engine/progression.ts';
-import { drawUnitPortrait } from '../render/sprites.ts';
+import { drawHeroPortrait, drawUnitPortrait } from '../render/sprites.ts';
 import {
-  type AoEShape,
   type Blessing,
   type CombatLogGroup,
   type CombatState,
@@ -128,6 +133,8 @@ export class HudView {
   private logCollapsed = false;
   private logGroupCollapsed = new Map<number, boolean>();
   private selectedPartyHeroId: string | null = null;
+  private selectedRosterHeroId: string | null = null;
+  private pendingSwapInHeroId: string | null = null;
   private selectedSheetTab: 'gear' | 'stats' | 'spells' | 'forge' | 'roster' = 'gear';
   private spellBookElementFilter: 'all' | SpellElement = 'all';
   private itemElemFilter: 'all' | ElementId | 'guile' = 'all';
@@ -413,7 +420,7 @@ export class HudView {
 
     const bPassive = getBerserkerPassive(unit);
     const passiveChip = bPassive.dmgBonusPct > 0
-      ? `<span class="hc-chip" style="border-color:#dc2626;color:#991b1b">🩸 +${Math.round(bPassive.dmgBonusPct * 100)}% DMG · +${Math.round(bPassive.dmgReductionPct * 100)}% Res</span>`
+      ? `<span class="hc-chip" style="border-color:#dc2626;color:#fca5a5">🩸 +${Math.round(bPassive.dmgBonusPct * 100)}% DMG · +${Math.round(bPassive.dmgReductionPct * 100)}% Res</span>`
       : '';
     const auraChip = unit.activeAura
       ? `<span class="hc-chip buff" style="border-color:#eab308">✨ ${unit.activeAura.kind === 'protection' ? 'Protection' : unit.activeAura.kind === 'dread' ? 'Dread' : 'Sanctuary'} Aura (${unit.activeAura.turnsLeft}t)</span>`
@@ -723,7 +730,7 @@ export class HudView {
           <div class="grid-2 biome-grid-scroll">${dCards}</div>
           <div class="craft-section-label" style="margin-top:4px;">Difficulty</div>
           <div class="tabs">${diffPills}</div>
-          <div class="subcard" style="background:#faf3e1;font-size:12px;">
+          <div class="subcard" style="background:var(--panel-elevated);font-size:12px;">
             <strong>${escapeHtml(curDiff.name)} Mode:</strong> ${escapeHtml(curDiff.description)}
           </div>
         </div>
@@ -819,12 +826,10 @@ export class HudView {
             </div>
           </div>
         </div>
-        <div class="modal-footer"><button id="m-close-2">Done</button></div>
       </div>
     `);
 
     this.modalEl.querySelector('#m-close')?.addEventListener('click', () => this.cb.onCloseModal());
-    this.modalEl.querySelector('#m-close-2')?.addEventListener('click', () => this.cb.onCloseModal());
     this.modalEl.querySelector<HTMLSelectElement>('#shop-elem-filter')?.addEventListener('change', (e) => {
       this.itemElemFilter = (e.target as HTMLSelectElement).value as 'all' | ElementId | 'guile';
       this.openShopModal(npc, save);
@@ -877,12 +882,10 @@ export class HudView {
           ${rows}
           <div class="muted">Total Monsters Defeated: ${save.totalKills} • Dungeons Cleared: ${save.dungeonsCleared}</div>
         </div>
-        <div class="modal-footer"><button id="m-close-2">Close</button></div>
       </div>
     `);
 
     this.modalEl.querySelector('#m-close')?.addEventListener('click', () => this.cb.onCloseModal());
-    this.modalEl.querySelector('#m-close-2')?.addEventListener('click', () => this.cb.onCloseModal());
     this.modalEl.querySelectorAll<HTMLButtonElement>('.q-accept').forEach((b) => {
       b.addEventListener('click', () => {
         this.cb.onAcceptQuest(b.dataset.id!);
@@ -903,8 +906,9 @@ export class HudView {
     inCombat = false,
   ): void {
     if (initialTab) this.selectedSheetTab = initialTab;
+    const roster = save.roster && save.roster.length > 0 ? save.roster : save.party;
     const hero: Hero =
-      save.party.find((h) => h.id === this.selectedPartyHeroId) ?? save.party[0];
+      roster.find((h) => h.id === this.selectedPartyHeroId) ?? save.party[0] ?? roster[0];
     if (!hero) return;
     this.selectedPartyHeroId = hero.id;
     const stats = getEffectiveStats(hero);
@@ -920,17 +924,21 @@ export class HudView {
       </div>
     `;
 
-    const heroTabs = save.party
+    const activeIdsSet = new Set(save.party.map((h) => h.id));
+    const tabHeroes = activeIdsSet.has(hero.id) ? save.party : [...save.party, hero];
+    const heroTabs = tabHeroes
       .map((h) => {
         const sp = getAvailableSpellPoints(h);
         const cp = getAvailableCharacteristicPoints(h);
+        const isBench = !activeIdsSet.has(h.id);
         const badge =
           this.selectedSheetTab === 'spells' && sp > 0
             ? ` (+${sp})`
             : this.selectedSheetTab === 'stats' && cp > 0
               ? ` (+${cp})`
               : '';
-        return `<button class="tab-btn ${h.id === hero.id ? 'active' : ''}" data-hero="${h.id}">${escapeHtml(h.name)} (${h.classId})${badge}</button>`;
+        const benchTag = isBench ? ' [Bench]' : '';
+        return `<button class="tab-btn ${h.id === hero.id ? 'active' : ''}${isBench ? ' bench-tab' : ''}" data-hero="${h.id}">${escapeHtml(h.name)} (${h.classId})${benchTag}${badge}</button>`;
       })
       .join('');
 
@@ -1217,44 +1225,7 @@ export class HudView {
         </div>
       `;
     } else if (this.selectedSheetTab === 'roster') {
-      const roster = save.roster && save.roster.length > 0 ? save.roster : save.party;
-      const activeIds = new Set(save.party.map((h) => h.id));
-      const cardsHtml = roster
-        .map((h) => {
-          const isActive = activeIds.has(h.id);
-          const st = getEffectiveStats(h);
-          const canAdd = !inCombat && (isActive ? save.party.length > 1 : save.party.length < 4);
-          const btnLabel = inCombat
-            ? isActive
-              ? 'Active'
-              : 'Locked'
-            : isActive
-              ? 'Bench'
-              : save.party.length >= 4
-                ? 'Party Full'
-                : 'Add to Party';
-          const ways = CLASS_ELEMENTS[h.classId].map((el) => ELEMENTS[el].icon).join(' ');
-          return `
-            <div class="subcard roster-card ${isActive ? 'active' : ''}" style="display:flex;justify-content:space-between;align-items:center;gap:10px;border-left:4px solid ${h.color};">
-              <div style="min-width:0;">
-                <div><strong>${escapeHtml(h.name)}</strong> <span class="pill" style="padding:1px 6px;font-size:10px;">${escapeHtml(h.classId)} ${ways}</span> ${isActive ? '<span class="ing-ok" style="font-size:11px;">● Active</span>' : '<span class="muted" style="font-size:11px;">Benched (50% XP)</span>'}</div>
-                <div class="muted" style="font-size:11px;">Lv.${h.level} • XP ${h.xp}/${xpForNextLevel(h.level)} • HP ${st.maxHp} • AP ${st.ap} • MP ${st.mp} • 🎭 ${st.guile}</div>
-              </div>
-              <button class="roster-toggle-btn ${isActive ? '' : 'primary'}" data-roster-id="${h.id}" ${canAdd ? '' : 'disabled'}>${btnLabel}</button>
-            </div>
-          `;
-        })
-        .join('');
-
-      bodyHtml = `
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-shrink:0;">
-          <span>Active Party: <strong>${save.party.length} / 4</strong>${save.party.length !== 4 ? ' <span class="ing-miss">(Pick 4 before entering a dungeon)</span>' : ''}</span>
-          <span class="muted">${inCombat ? 'Swapping locked during combat' : 'Benched heroes earn 50% passive XP'}</span>
-        </div>
-        <div class="scroll-list" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:8px;align-content:start;">
-          ${cardsHtml}
-        </div>
-      `;
+      bodyHtml = this.buildRosterTabHtml(save, roster, inCombat);
     } else {
       const recipeListHtml = this.buildForgeRecipeListHtml(save);
       const craftTableHtml = this.buildForgeCraftTableHtml(save);
@@ -1334,26 +1305,25 @@ export class HudView {
 
     this.setModalHtml(`party:${this.selectedSheetTab}:${hero.id}`, `
       <div class="modal-card modal-lg">
-        <div class="modal-header">
+        <div class="modal-header has-sheet-tabs">
           <h2>${this.selectedSheetTab === 'forge' ? '⚒️ Blacksmith Forge' : this.selectedSheetTab === 'spells' ? '✨ Spell Ranks' : this.selectedSheetTab === 'stats' ? '📊 Characteristics' : this.selectedSheetTab === 'roster' ? '🧭 Party Roster' : '🛡️ Party & Equipment'}</h2>
+          ${sheetTabs}
           <div class="modal-header-right">
             ${this.selectedSheetTab === 'forge' ? `<span class="pill gold">🪙 ${save.gold}</span>` : ''}
             <button id="m-close">✕</button>
           </div>
         </div>
         <div class="modal-body">
-          ${sheetTabs}
           ${bodyHtml}
         </div>
-        <div class="modal-footer"><button id="m-close-2">Close</button></div>
       </div>
     `);
 
     this.modalEl.querySelector('#m-close')?.addEventListener('click', () => this.cb.onCloseModal());
-    this.modalEl.querySelector('#m-close-2')?.addEventListener('click', () => this.cb.onCloseModal());
     this.modalEl.querySelectorAll<HTMLButtonElement>('.sheet-tab').forEach((b) => {
       b.addEventListener('click', () => {
         this.selectedSheetTab = b.dataset.sheet as 'gear' | 'stats' | 'spells' | 'forge' | 'roster';
+        this.pendingSwapInHeroId = null;
         this.openPartyModal(save, undefined, inCombat);
       });
     });
@@ -1381,12 +1351,9 @@ export class HudView {
       this.itemElemFilter = (e.target as HTMLSelectElement).value as 'all' | ElementId | 'guile';
       this.openPartyModal(save, undefined, inCombat);
     });
-    this.modalEl.querySelectorAll<HTMLButtonElement>('.roster-toggle-btn').forEach((b) => {
-      b.addEventListener('click', () => {
-        this.cb.onToggleRosterHero(b.dataset.rosterId!);
-        this.openPartyModal(save, undefined, inCombat);
-      });
-    });
+    if (this.selectedSheetTab === 'roster') {
+      this.bindRosterInteractions(save, roster, inCombat);
+    }
     this.modalEl.querySelectorAll<HTMLButtonElement>('.tab-btn[data-hero]').forEach((b) => {
       b.addEventListener('click', () => {
         this.selectedPartyHeroId = b.dataset.hero!;
@@ -1425,6 +1392,309 @@ export class HudView {
         });
       });
     }
+  }
+
+  private buildRosterTabHtml(save: SaveState, roster: Hero[], inCombat: boolean): string {
+    const activeIds = new Set(save.party.map((h) => h.id));
+    const benched = roster.filter((h) => !activeIds.has(h.id));
+    if (this.pendingSwapInHeroId && (activeIds.has(this.pendingSwapInHeroId) || save.party.length < 4 || inCombat)) {
+      this.pendingSwapInHeroId = null;
+    }
+    const selectedHero =
+      roster.find((h) => h.id === this.selectedRosterHeroId) ?? save.party[0] ?? roster[0];
+    this.selectedRosterHeroId = selectedHero?.id ?? null;
+
+    const swapInHero = this.pendingSwapInHeroId
+      ? roster.find((h) => h.id === this.pendingSwapInHeroId)
+      : undefined;
+
+    const renderRow = (h: Hero, isActive: boolean): string => {
+      const info = CLASS_INFO[h.classId];
+      const ways = CLASS_ELEMENTS[h.classId].map((el) => ELEMENTS[el].icon).join('');
+      const isSelected = selectedHero?.id === h.id;
+      const isSwapTarget = Boolean(swapInHero) && isActive;
+      const isSwapSource = swapInHero?.id === h.id;
+
+      let actionBtn = '';
+      if (inCombat) {
+        actionBtn = `<button class="roster-act-btn" disabled>${isActive ? 'Active' : 'Locked'}</button>`;
+      } else if (isActive) {
+        if (swapInHero) {
+          actionBtn = `<button class="roster-act-btn roster-replace-btn" data-swap-out-id="${h.id}">Replace</button>`;
+        } else {
+          const canBench = save.party.length > 1;
+          actionBtn = `<button class="roster-act-btn roster-toggle-btn" data-roster-id="${h.id}" ${canBench ? '' : 'disabled'}>Bench</button>`;
+        }
+      } else if (save.party.length < 4) {
+        actionBtn = `<button class="roster-act-btn primary roster-toggle-btn" data-roster-id="${h.id}">Add</button>`;
+      } else {
+        actionBtn = `<button class="roster-act-btn ${isSwapSource ? 'swap-active' : 'primary'} roster-swap-in-btn" data-swap-in-id="${h.id}">${isSwapSource ? 'Cancel' : 'Swap'}</button>`;
+      }
+
+      return `
+        <div class="roster-row${isSelected ? ' selected' : ''}${isSwapTarget ? ' swap-target' : ''}" data-select-roster-id="${h.id}" style="border-left:3px solid ${h.color};">
+          <canvas class="roster-portrait-sm" data-portrait-hero-id="${h.id}"></canvas>
+          <div class="roster-row-info">
+            <div class="roster-row-top">
+              <strong class="ellipsis">${escapeHtml(h.name)}</strong>
+              <span class="roster-row-lv">Lv.${h.level}</span>
+            </div>
+            <div class="roster-row-sub">
+              <span class="muted ellipsis">${escapeHtml(info.title)}</span>
+              <span class="roster-row-els">${ways}</span>
+            </div>
+          </div>
+          ${actionBtn}
+        </div>
+      `;
+    };
+
+    const activeHeaderRight = swapInHero
+      ? `<span class="roster-swap-hint">Pick hero to replace with <strong>${escapeHtml(swapInHero.name)}</strong></span> <button class="mini-tab" id="btn-cancel-swap">Cancel</button>`
+      : `<span class="muted">${inCombat ? 'Locked in combat' : save.party.length < 4 ? 'Pick 4 before dungeon' : 'Click Swap to replace'}</span>`;
+
+    const activeRows = save.party.map((h) => renderRow(h, true)).join('');
+    const benchRows = benched.map((h) => renderRow(h, false)).join('');
+    const inspectorHtml = selectedHero
+      ? this.buildRosterInspectorHtml(selectedHero, activeIds.has(selectedHero.id), save.party.length, inCombat, Boolean(swapInHero && swapInHero.id === selectedHero.id))
+      : `<div class="muted">Select a hero to inspect.</div>`;
+
+    return `
+      <div class="roster-layout">
+        <div class="subcard panel-col roster-left-col">
+          <div class="roster-section-active">
+            <div class="panel-head">
+              <h4>Active Party (${save.party.length}/4)</h4>
+              <div style="display:flex;align-items:center;gap:6px;">${activeHeaderRight}</div>
+            </div>
+            <div class="roster-active-list">${activeRows}</div>
+          </div>
+          <div class="roster-section-bench">
+            <div class="panel-head">
+              <h4>Benched Heroes (${benched.length})</h4>
+              <span class="muted">50% passive XP</span>
+            </div>
+            <div class="scroll-list">${benchRows}</div>
+          </div>
+        </div>
+        <div class="subcard panel-col roster-detail-col">
+          ${inspectorHtml}
+        </div>
+      </div>
+    `;
+  }
+
+  private buildRosterInspectorHtml(
+    h: Hero,
+    isActive: boolean,
+    partySize: number,
+    inCombat: boolean,
+    isSwapSource: boolean,
+  ): string {
+    const info = CLASS_INFO[h.classId];
+    const st = getEffectiveStats(h);
+    const setSummary = getActiveSetBonuses(h);
+    const classEls = new Set(CLASS_ELEMENTS[h.classId]);
+    const nextXp = xpForNextLevel(h.level);
+    const xpPct = Math.max(0, Math.min(100, Math.round((h.xp / Math.max(1, nextXp)) * 100)));
+    const sp = getAvailableSpellPoints(h);
+    const cp = getAvailableCharacteristicPoints(h);
+    const critChance = Math.round(5 + (st.critChance ?? 0));
+
+    let primaryBtn = '';
+    if (inCombat) {
+      primaryBtn = `<button disabled>${isActive ? 'Active' : 'Locked'}</button>`;
+    } else if (isActive) {
+      primaryBtn = `<button class="roster-toggle-btn" data-roster-id="${h.id}" ${partySize > 1 ? '' : 'disabled'}>Bench Hero</button>`;
+    } else if (partySize < 4) {
+      primaryBtn = `<button class="primary roster-toggle-btn" data-roster-id="${h.id}">Add to Party</button>`;
+    } else {
+      primaryBtn = `<button class="${isSwapSource ? 'swap-active' : 'primary'} roster-swap-in-btn" data-swap-in-id="${h.id}">${isSwapSource ? 'Cancel Swap' : 'Swap into Party'}</button>`;
+    }
+
+    const elPills = CLASS_ELEMENTS[h.classId]
+      .map((el) => `<span class="pill" style="padding:1px 7px;font-size:10.5px;border-color:${ELEMENTS[el].color};color:${ELEMENTS[el].color};">${ELEMENTS[el].icon} ${ELEMENTS[el].name}</span>`)
+      .join('');
+
+    const elemGrid = ELEMENT_ORDER.map((el) => {
+      const m = ELEMENTS[el];
+      const ePct = st.elem[el] ?? 0;
+      const rPct = st.res[el] ?? 0;
+      return `
+        <div class="roster-elem-cell${classEls.has(el) ? ' native' : ''}" style="${classEls.has(el) ? `border-color:${m.color}66;` : ''}">
+          <span>${m.icon} ${m.name}</span>
+          <span class="roster-elem-vals"><strong>+${ePct}%</strong> <span class="muted">/ ${rPct}%</span></span>
+        </div>
+      `;
+    }).join('');
+
+    const slots: { slot: GearSlot; label: string }[] = [
+      { slot: 'weapon', label: 'Weapon' },
+      { slot: 'hat', label: 'Hat' },
+      { slot: 'cloak', label: 'Cloak' },
+      { slot: 'trinket', label: 'Trinket' },
+    ];
+    const gearGrid = slots.map(({ slot, label }) => {
+      const item = h.equipment[slot];
+      return `
+        <button type="button" class="roster-gear-slot roster-jump-btn" data-jump-tab="gear" data-jump-hero="${h.id}" title="Click to manage ${label} in Gear">
+          <div class="muted" style="font-size:10px;text-transform:uppercase;">${label}</div>
+          <div class="ellipsis" style="font-size:11.5px;font-weight:700;color:${item ? rarityColor(item.rarity) : 'var(--ink-muted)'};">${item ? escapeHtml(item.name) : 'Empty'}</div>
+        </button>
+      `;
+    }).join('');
+
+    const setLine = setSummary.activeSets.length > 0
+      ? `<div class="muted" style="font-size:11px;">Sets: ${setSummary.activeSets.map((s) => `<span class="set-badge" style="border-color:${s.set.color};color:${s.set.color};">${escapeHtml(s.set.name)} (${s.count})</span>`).join(' ')}</div>`
+      : '';
+
+    const spellFamilies: SpellElement[] = [...CLASS_ELEMENTS[h.classId], 'neutral'];
+    const spellCols = spellFamilies.map((el) => {
+      const meta = el === 'neutral' ? NEUTRAL_META : ELEMENTS[el];
+      const colChips = h.spellIds
+        .map((sid) => SPELLS[sid])
+        .filter((spDef): spDef is NonNullable<typeof spDef> => Boolean(spDef) && spDef.element === el)
+        .map((spDef) => {
+          const locked = h.level < spDef.unlockLevel;
+          const rank = h.spellRanks?.[spDef.id] ?? 1;
+          const iconSvg = getSpellIconSvg(spDef.id, spDef.element, spDef.effects);
+          return `
+            <button type="button" class="roster-spell-chip${locked ? ' locked' : ''}" data-jump-spell="${spDef.id}" data-jump-hero="${h.id}" title="${escapeAttr(spDef.name)} (Lv.${spDef.unlockLevel})">
+              <span class="roster-spell-icon" style="border-color:${meta.color};">${iconSvg}</span>
+              <span class="roster-spell-name ellipsis">${escapeHtml(spDef.name)}</span>
+              <span class="roster-spell-meta">${locked ? `🔒${spDef.unlockLevel}` : `R${rank}`}</span>
+            </button>
+          `;
+        })
+        .join('');
+      return `
+        <div class="roster-spell-col">
+          <div class="roster-spell-col-head" style="color:${meta.color};border-color:${meta.color}55;">${meta.icon} ${meta.name}</div>
+          ${colChips}
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="roster-insp-scroll">
+        <div class="roster-insp-head">
+          <canvas class="roster-portrait-lg" data-portrait-hero-id="${h.id}" style="border-color:${h.color};"></canvas>
+          <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <strong style="font-size:18px;">${escapeHtml(h.name)}</strong>
+              <span class="pill" style="padding:1px 8px;font-size:11px;">${escapeHtml(info.title)} • ${escapeHtml(info.role)}</span>
+              <span class="${isActive ? 'ing-ok' : 'muted'}" style="font-size:11px;font-weight:700;">${isActive ? '● Active' : 'Benched'}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">${elPills}</div>
+            <div class="roster-xp-row">
+              <span class="muted"><strong>Lv.${h.level}</strong> — ${h.xp}/${nextXp} XP</span>
+              <div class="roster-xp-track"><div class="roster-xp-fill" style="width:${xpPct}%;background:${h.color};"></div></div>
+            </div>
+          </div>
+          <div class="roster-insp-actions">
+            ${primaryBtn}
+          </div>
+        </div>
+
+        <div class="roster-jump-row">
+          <button type="button" class="mini-tab roster-jump-btn" data-jump-tab="gear" data-jump-hero="${h.id}">🛡️ Gear</button>
+          <button type="button" class="mini-tab roster-jump-btn" data-jump-tab="stats" data-jump-hero="${h.id}">📊 Stats${cp > 0 ? ` (+${cp})` : ''}</button>
+          <button type="button" class="mini-tab roster-jump-btn" data-jump-tab="spells" data-jump-hero="${h.id}">✨ Spells${sp > 0 ? ` (+${sp})` : ''}</button>
+        </div>
+
+        <div class="roster-passive-box">
+          <strong>Role &amp; Passive:</strong> ${escapeHtml(info.passive)}
+        </div>
+
+        <div class="craft-section-label">Core Stats</div>
+        <div class="roster-core-stats">
+          <div class="roster-stat-pill"><span>HP</span><strong>${st.maxHp}</strong></div>
+          <div class="roster-stat-pill"><span>AP</span><strong>${st.ap}</strong></div>
+          <div class="roster-stat-pill"><span>MP</span><strong>${st.mp}</strong></div>
+          <div class="roster-stat-pill"><span>Init</span><strong>${st.initiative}</strong></div>
+          <div class="roster-stat-pill"><span>Guile</span><strong>${st.guile}</strong></div>
+          <div class="roster-stat-pill"><span>Crit</span><strong>${critChance}%</strong></div>
+        </div>
+
+        <div class="craft-section-label">Elements (Dmg% / Res%)</div>
+        <div class="roster-elem-grid">${elemGrid}</div>
+
+        <div class="craft-section-label">Equipped Gear (click to manage)</div>
+        <div class="roster-gear-grid">${gearGrid}</div>
+        ${setLine}
+
+        <div class="craft-section-label">Spell Kit (${h.spellIds.length} spells — click to inspect)</div>
+        <div class="roster-spell-cols">${spellCols}</div>
+      </div>
+    `;
+  }
+
+  private bindRosterInteractions(save: SaveState, roster: Hero[], inCombat: boolean): void {
+    const heroMap = new Map(roster.map((h) => [h.id, h]));
+    this.modalEl.querySelectorAll<HTMLCanvasElement>('canvas[data-portrait-hero-id]').forEach((cv) => {
+      const h = heroMap.get(cv.dataset.portraitHeroId ?? '');
+      if (h) drawHeroPortrait(cv, h);
+    });
+    this.modalEl.querySelectorAll<HTMLElement>('.roster-row[data-select-roster-id]').forEach((row) => {
+      row.addEventListener('click', (e) => {
+        if ((e.target as HTMLElement).closest('button')) return;
+        this.selectedRosterHeroId = row.dataset.selectRosterId ?? null;
+        this.openPartyModal(save, undefined, inCombat);
+      });
+    });
+    this.modalEl.querySelectorAll<HTMLButtonElement>('.roster-toggle-btn').forEach((b) => {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.pendingSwapInHeroId = null;
+        this.cb.onToggleRosterHero(b.dataset.rosterId!);
+        this.openPartyModal(save, undefined, inCombat);
+      });
+    });
+    this.modalEl.querySelectorAll<HTMLButtonElement>('.roster-swap-in-btn').forEach((b) => {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = b.dataset.swapInId!;
+        this.pendingSwapInHeroId = this.pendingSwapInHeroId === id ? null : id;
+        this.selectedRosterHeroId = id;
+        this.openPartyModal(save, undefined, inCombat);
+      });
+    });
+    this.modalEl.querySelector('#btn-cancel-swap')?.addEventListener('click', () => {
+      this.pendingSwapInHeroId = null;
+      this.openPartyModal(save, undefined, inCombat);
+    });
+    this.modalEl.querySelectorAll<HTMLButtonElement>('.roster-replace-btn').forEach((b) => {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const swapOutId = b.dataset.swapOutId;
+        const swapInId = this.pendingSwapInHeroId;
+        if (!swapOutId || !swapInId) return;
+        this.pendingSwapInHeroId = null;
+        this.cb.onToggleRosterHero(swapOutId);
+        this.cb.onToggleRosterHero(swapInId);
+        this.selectedRosterHeroId = swapInId;
+        this.openPartyModal(save, undefined, inCombat);
+      });
+    });
+    this.modalEl.querySelectorAll<HTMLButtonElement>('.roster-jump-btn').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.selectedPartyHeroId = b.dataset.jumpHero ?? this.selectedPartyHeroId;
+        this.selectedSheetTab = b.dataset.jumpTab as 'gear' | 'stats' | 'spells';
+        this.pendingSwapInHeroId = null;
+        this.openPartyModal(save, undefined, inCombat);
+      });
+    });
+    this.modalEl.querySelectorAll<HTMLButtonElement>('.roster-spell-chip').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.selectedPartyHeroId = b.dataset.jumpHero ?? this.selectedPartyHeroId;
+        this.selectedSpellDetailId = b.dataset.jumpSpell ?? null;
+        this.previewSpellRank = null;
+        this.spellBookElementFilter = 'all';
+        this.selectedSheetTab = 'spells';
+        this.pendingSwapInHeroId = null;
+        this.openPartyModal(save, undefined, inCombat);
+      });
+    });
   }
 
   private buildSpellDetailHtml(hero: Hero, spellId: string, availPts: number): string {
@@ -1476,9 +1746,9 @@ export class HudView {
               <strong style="font-size:16px;">${escapeHtml(preview.name)}</strong>
               <span class="pill" style="padding:1px 7px;font-size:10.5px;border-color:${elMeta.color};color:${elMeta.color}">${elMeta.icon} ${elMeta.name}</span>
               <span class="pill ${curRank === MAX_SPELL_RANK ? 'gold' : ''}" style="padding:1px 7px;font-size:10.5px;">${locked ? `Lv.${preview.unlockLevel}` : `Owned R${curRank}`}</span>
-              ${previewRank !== curRank ? `<span class="pill" style="padding:1px 7px;font-size:10.5px;background:#fef3c7;">Viewing R${previewRank}</span>` : ''}
+              ${previewRank !== curRank ? `<span class="pill" style="padding:1px 7px;font-size:10.5px;background:rgba(217,119,6,0.22);border-color:#d97706;color:#fde68a;">Viewing R${previewRank}</span>` : ''}
             </div>
-            <div class="muted" style="margin-top:2px;">${escapeHtml(preview.description)}</div>
+            <div class="muted" style="margin-top:2px;">${escapeHtml(describeSpellSummary(preview))}</div>
           </div>
           <div class="spell-detail-cost">
             <div><strong>${preview.apCost} AP</strong></div>
@@ -1488,7 +1758,7 @@ export class HudView {
 
         <div class="craft-section-label">Effects (Rank ${previewRank})</div>
         <div class="effect-table">
-          ${buildSpellEffectsRows(preview, cur)}
+          ${renderSpellEffectsHtml(describeSpellEffects(preview, { compare: cur }), 'book')}
         </div>
 
         <div class="craft-section-label">Characteristics</div>
@@ -1946,7 +2216,7 @@ export class HudView {
     const titleText = customTitle ?? `✨ Layer ${roomNumber}/${totalRooms} Cleared! Choose a Blessing`;
     const hasRewards = gold > 0 || xp > 0 || Boolean(loot) || levelUps.length > 0 || Boolean(matsStr);
     const rewardsHtml = hasRewards
-      ? `<div class="subcard" style="background:#fff7df;">
+      ? `<div class="subcard" style="background:var(--panel-elevated);border-color:#d97706;">
             <strong>Rewards Earned:</strong> 🪙 +${gold} Gold • +${xp} XP to all heroes
             ${loot ? `• Loot: <strong class="rarity-${loot.rarity}">${escapeHtml(loot.name)}</strong> (${loot.slot})` : ''}
             ${matsStr ? `<br/><strong>Materials:</strong> ${matsStr}` : ''}
@@ -2247,130 +2517,6 @@ function formatMaterials(materials?: Partial<Record<MaterialId, number>>): strin
     .join(', ');
 }
 
-function formatAoELabel(aoe: AoEShape): string {
-  if (aoe === 'cross1') return 'Cross (1)';
-  if (aoe === 'circle1') return 'Circle (1)';
-  if (aoe === 'circle2') return 'Circle (2)';
-  if (aoe === 'line2') return 'Line (2)';
-  if (aoe === 'ring1') return 'Ring (1)';
-  if (aoe === 'staff') return 'Staff (3)';
-  if (aoe === 'hammer') return 'Hammer (4)';
-  if (aoe === 'cone') return 'Cone (4)';
-  return 'Single';
-}
-
-function formatStatusEffectText(status: string, value: number, element?: ElementId): string {
-  if (status === 'poison') {
-    const elTxt = element ? `${ELEMENTS[element].icon}${ELEMENTS[element].name} ` : '';
-    return `${elTxt}Poison (${value}/t, mitigated by Res%)`;
-  }
-  if (status === 'vulnerable') return `Vulnerable (+${value}% post-res & collision dmg)`;
-  if (status === 'ap_drain') return `-${value} AP (Guile contested)`;
-  if (status === 'mp_drain') return `-${value} MP (Guile contested)`;
-  if (status === 'taunt') return `Taunted (enemies prioritize caster)`;
-  if (status === 'grappled') return `Grappled (0 MP, push-immune)`;
-  if (status === 'overclock_explode') return `Explodes after turn (${value} adaptive dmg, Circle 2, friendly fire)`;
-  if (status === 'marked') return `Marked (+${value}% crit dmg & enables guaranteed crit)`;
-  if (status === 'push_immune') return `Immune to push and pull`;
-  if (status === 'spell_parry') return `Next hit received grants +1 Arcane Charge`;
-  return `${status} (${value})`;
-}
-
-function diffVal(prev: number, cur: number, suffix = ''): string {
-  return prev !== cur ? `<span class="val-up">${cur} → ${prev}${suffix}</span>` : `${prev}${suffix}`;
-}
-
-function buildSpellEffectsRows(preview: Spell, compare: Spell): string {
-  const aoeTag = `<span class="effect-aoe">${formatAoELabel(preview.aoe)}</span>`;
-  const rows: string[] = [];
-
-  for (let i = 0; i < preview.effects.length; i++) {
-    const e = preview.effects[i];
-    const c = compare.effects[i];
-    if (e.kind === 'damage') {
-      const prevAmt = c?.kind === 'damage' ? c.amount : e.amount;
-      const meta = ELEMENTS[e.element];
-      rows.push(`<div class="effect-row"><span>${meta.icon} Deals ${diffVal(e.amount, prevAmt)} ${meta.name} dmg (${e.target})</span>${aoeTag}</div>`);
-    } else if (e.kind === 'heal') {
-      const prevAmt = c?.kind === 'heal' ? c.amount : e.amount;
-      const elTxt = e.element ? ` (${ELEMENTS[e.element].icon}${ELEMENTS[e.element].name})` : '';
-      rows.push(`<div class="effect-row"><span>💚 Heals ${diffVal(e.amount, prevAmt)} HP${elTxt} (${e.target})</span>${aoeTag}</div>`);
-    } else if (e.kind === 'shield') {
-      const prevAmt = c?.kind === 'shield' ? c.amount : e.amount;
-      rows.push(`<div class="effect-row"><span>🛡️ +${diffVal(e.amount, prevAmt)} Shield (scales +8%/Lv, ${e.target})</span>${aoeTag}</div>`);
-    } else if (e.kind === 'cleanse') {
-      rows.push(`<div class="effect-row"><span>✨ Cleanses ${e.count} status (${e.target})</span>${aoeTag}</div>`);
-    } else if (e.kind === 'push') {
-      const prevTiles = c?.kind === 'push' ? c.tiles : e.tiles;
-      const diagNote = e.diagonalTiles ? ` / ${e.diagonalTiles} diag` : '';
-      const dirNote = e.pushFromCenter ? ' outward from center' : '';
-      rows.push(`<div class="effect-row"><span>💨 Pushes ${diffVal(e.tiles, prevTiles, ' tile(s)')}${diagNote}${dirNote} (${e.target})</span>${aoeTag}</div>`);
-    } else if (e.kind === 'self_push') {
-      const diagNote = e.diagonalTiles ? ` / ${e.diagonalTiles} diag` : '';
-      rows.push(`<div class="effect-row"><span>↩️ Pushes caster back ${e.tiles} tile(s)${diagNote}</span>${aoeTag}</div>`);
-    } else if (e.kind === 'pull') {
-      const prevTiles = c?.kind === 'pull' ? c.tiles : e.tiles;
-      rows.push(`<div class="effect-row"><span>🪝 Pulls ${diffVal(e.tiles, prevTiles, ' tile(s)')} toward caster (${e.target})</span>${aoeTag}</div>`);
-    } else if (e.kind === 'charge') {
-      const prevDmg = c?.kind === 'charge' ? c.damageAmount : e.damageAmount;
-      const meta = ELEMENTS[e.element];
-      const shNote = e.shieldAmount ? ` + ${e.shieldAmount} Shield` : '';
-      rows.push(`<div class="effect-row"><span>${meta.icon} Charges to target, deals ${diffVal(e.damageAmount, prevDmg)} ${meta.name} dmg${shNote}</span>${aoeTag}</div>`);
-    } else if (e.kind === 'swap') {
-      rows.push(`<div class="effect-row"><span>🔄 Swaps positions with target (${e.target})</span>${aoeTag}</div>`);
-    } else if (e.kind === 'jump_behind') {
-      rows.push(`<div class="effect-row"><span>🤼 Jumps behind target &amp; grapples both (${e.grappleDuration}t, 0 MP, caster ½ AP)</span>${aoeTag}</div>`);
-    } else if (e.kind === 'summon') {
-      const prevHp = c?.kind === 'summon' ? c.maxHp : e.maxHp;
-      rows.push(`<div class="effect-row"><span>🤖 Summons ${escapeHtml(e.name)} (${diffVal(e.maxHp, prevHp, ' HP')}, adaptive element, max ${e.maxActive})</span>${aoeTag}</div>`);
-    } else if (e.kind === 'buff') {
-      const prevAmt = c?.kind === 'buff' ? c.amount : e.amount;
-      const prevDur = c?.kind === 'buff' ? c.duration : e.duration;
-      const label = buffLabel(e.stat, prevAmt);
-      rows.push(`<div class="effect-row"><span>${e.amount < 0 ? '🔻' : '⚡'} ${escapeHtml(label)} for ${diffVal(e.duration, prevDur, 't')} (${e.target})</span>${aoeTag}</div>`);
-    } else if (e.kind === 'status') {
-      const prevDur = c?.kind === 'status' ? c.duration : e.duration;
-      rows.push(`<div class="effect-row"><span>🎯 Inflicts ${formatStatusEffectText(e.status, e.value, e.element)} for ${diffVal(e.duration, prevDur, 't')} (${e.target})</span>${aoeTag}</div>`);
-    } else if (e.kind === 'teleport') {
-      rows.push(`<div class="effect-row"><span>🦘 Teleports caster to target empty cell</span>${aoeTag}</div>`);
-    } else if (e.kind === 'place_zone') {
-      const triggerAoeLabel = e.triggerAoe ? formatAoELabel(e.triggerAoe) : formatAoELabel(preview.aoe);
-      const trigTag = `<span class="effect-aoe">${triggerAoeLabel}</span>`;
-      const icon = e.zoneKind === 'trap' ? '🪤' : e.zoneKind === 'puddle' ? '🧪' : '💠';
-      const triggerWhen = e.zoneKind === 'trap' ? 'on step' : e.zoneKind === 'puddle' ? 'on enter / turn start' : 'turn start';
-      const ffNote = e.zoneKind === 'puddle' ? 'dual-effect' : 'friendly fire';
-      rows.push(`<div class="effect-row"><span>${icon} Places ${escapeHtml(e.name)} (${e.duration}t, ${triggerWhen}, ${ffNote})</span>${aoeTag}</div>`);
-      for (let zi = 0; zi < e.effects.length; zi++) {
-        const ze = e.effects[zi];
-        const cz = c?.kind === 'place_zone' ? c.effects[zi] : undefined;
-        let sub = '';
-        if (ze.kind === 'damage') sub = `${ELEMENTS[ze.element].icon} Deals ${diffVal(ze.amount, cz?.kind === 'damage' ? cz.amount : ze.amount)} ${ELEMENTS[ze.element].name} dmg`;
-        else if (ze.kind === 'heal') sub = `💚 Heals ${diffVal(ze.amount, cz?.kind === 'heal' ? cz.amount : ze.amount)} HP`;
-        else if (ze.kind === 'shield') sub = `🛡️ +${diffVal(ze.amount, cz?.kind === 'shield' ? cz.amount : ze.amount)} Shield`;
-        else if (ze.kind === 'push') sub = `💨 Pushes back ${diffVal(ze.tiles, cz?.kind === 'push' ? cz.tiles : ze.tiles, ' tile(s)')}`;
-        else if (ze.kind === 'pull') sub = `🪝 Pulls ${diffVal(ze.tiles, cz?.kind === 'pull' ? cz.tiles : ze.tiles, ' tile(s)')}`;
-        else if (ze.kind === 'buff') sub = `⚡ ${escapeHtml(buffLabel(ze.stat, ze.amount))} for ${diffVal(ze.duration, cz?.kind === 'buff' ? cz.duration : ze.duration, 't')}`;
-        else if (ze.kind === 'cleanse') sub = `✨ Cleanses ${ze.count} debuff(s)`;
-        else if (ze.kind === 'status') sub = `🎯 Inflicts ${formatStatusEffectText(ze.status, ze.value, ze.element)} for ${diffVal(ze.duration, cz?.kind === 'status' ? cz.duration : ze.duration, 't')}`;
-        rows.push(`<div class="effect-row sub-effect"><span>↳ ${sub}</span>${trigTag}</div>`);
-      }
-    }
-  }
-
-  return rows.join('');
-}
-
-function formatZoneSubEffect(ze: NonNullable<Extract<Spell['effects'][number], { kind: 'place_zone' }>['effects']>[number]): string {
-  if (ze.kind === 'damage') return `${ELEMENTS[ze.element].icon} ${ze.amount} ${ELEMENTS[ze.element].name} dmg`;
-  if (ze.kind === 'heal') return `💚 +${ze.amount} HP`;
-  if (ze.kind === 'shield') return `🛡️ +${ze.amount} Shield`;
-  if (ze.kind === 'push') return `💨 Push ${ze.tiles}`;
-  if (ze.kind === 'pull') return `🪝 Pull ${ze.tiles}`;
-  if (ze.kind === 'cleanse') return `✨ Cleanse ${ze.count}`;
-  if (ze.kind === 'buff') return `⚡ ${escapeHtml(buffLabel(ze.stat, ze.amount))} (${ze.duration}t)`;
-  return `🎯 ${formatStatusEffectText(ze.status, ze.value, ze.element)} (${ze.duration}t)`;
-}
-
 function buildDofusSpellTooltip(
   s: Spell,
   rank: number,
@@ -2388,91 +2534,7 @@ function buildDofusSpellTooltip(
   const critMult = getEffectiveCritMult(caster) + (s.critBonusMult ?? 0);
   const hasGuarCrit = Boolean(s.guaranteedCritIf && s.guaranteedCritIf.length > 0);
   const critExtra = hasGuarCrit ? ' <span class="crit-inline">(auto*)</span>' : '';
-
-  const effRows: string[] = [];
-  for (const e of s.effects) {
-    if (e.kind === 'damage') {
-      const meta = ELEMENTS[e.element];
-      const critDmg = Math.round(e.amount * critMult);
-      const tauntNote = e.bonusDmgIfTaunted ? ` <span class="dc-dim">(+${e.bonusDmgIfTaunted} vs Taunt)</span>` : '';
-      effRows.push(`<div class="dc-eff-row">${meta.icon} <strong>${e.amount}</strong> ${meta.name} dmg${tauntNote} <span class="crit-inline">(Crit ${critDmg})</span></div>`);
-    } else if (e.kind === 'heal') {
-      const ico = e.element ? ELEMENTS[e.element].icon : '💚';
-      effRows.push(`<div class="dc-eff-row">${ico} <strong>+${e.amount}</strong> HP <span class="dc-dim">(${e.target})</span></div>`);
-    } else if (e.kind === 'shield') {
-      const perCh = e.bonusPerCharge ? ` +${e.bonusPerCharge}/Charge` : '';
-      const perMiss = e.bonusPerMissingHpPct ? ` (up to +${e.bonusPerMissingHpPct} low HP)` : '';
-      effRows.push(`<div class="dc-eff-row">🛡️ <strong>+${e.amount}</strong> Shield${perCh}${perMiss} <span class="dc-dim">(${e.target})</span></div>`);
-    } else if (e.kind === 'activate_aura') {
-      const label =
-        e.auraKind === 'protection'
-          ? `Protection: allies taken -${e.value}% dmg`
-          : e.auraKind === 'dread'
-            ? `Dread: foes dealt -${e.value}% dmg`
-            : `Sanctuary: allies +${e.value} HP/turn`;
-      effRows.push(`<div class="dc-eff-row">✨ <strong>${label}</strong> (r${e.radius}, ${e.duration}t)</div>`);
-    } else if (e.kind === 'cleanse') {
-      effRows.push(`<div class="dc-eff-row">✨ Cleanse <strong>${e.count}</strong> <span class="dc-dim">(${e.target})</span></div>`);
-    } else if (e.kind === 'push') {
-      effRows.push(`<div class="dc-eff-row">💨 Push <strong>${e.tiles}</strong> tile(s)${e.pushFromCenter ? ' outward' : ''}</div>`);
-    } else if (e.kind === 'self_push') {
-      effRows.push(`<div class="dc-eff-row">↩️ Push self back <strong>${e.tiles}</strong> tile(s)</div>`);
-    } else if (e.kind === 'pull') {
-      effRows.push(`<div class="dc-eff-row">🪝 Pull <strong>${e.tiles}</strong> tile(s)${e.pullToCenter ? ' to center' : ''}</div>`);
-    } else if (e.kind === 'charge') {
-      const meta = ELEMENTS[e.element];
-      const critDmg = Math.round(e.damageAmount * critMult);
-      effRows.push(`<div class="dc-eff-row">${meta.icon} Charge <strong>${e.damageAmount}</strong> ${meta.name} dmg <span class="crit-inline">(Crit ${critDmg})</span>${e.shieldAmount ? ` +${e.shieldAmount}🛡` : ''}</div>`);
-    } else if (e.kind === 'swap') {
-      effRows.push(`<div class="dc-eff-row">🔄 Swap positions <span class="dc-dim">(${e.target})</span></div>`);
-    } else if (e.kind === 'jump_behind') {
-      effRows.push(`<div class="dc-eff-row">🤼 Jump behind${e.grappleDuration ? ` &amp; Grapple (${e.grappleDuration}t)` : ''}</div>`);
-    } else if (e.kind === 'teleport') {
-      effRows.push(`<div class="dc-eff-row">🦘 Teleport to empty cell</div>`);
-    } else if (e.kind === 'invisibility') {
-      effRows.push(`<div class="dc-eff-row">👻 Invisibility <strong>${e.duration}t</strong></div>`);
-    } else if (e.kind === 'carry') {
-      effRows.push(`<div class="dc-eff-row">🤲 Carry adjacent unit</div>`);
-    } else if (e.kind === 'throw') {
-      effRows.push(`<div class="dc-eff-row">🚀 Throw carried unit (rng ${e.range})</div>`);
-    } else if (e.kind === 'arcane_charge') {
-      const lbl = e.fillToMax ? 'Fill to 5' : e.perTwoTargets ? '+1/2 targets' : `+${e.delta}`;
-      effRows.push(`<div class="dc-eff-row">✨ Arcane Charge <strong>${lbl}</strong></div>`);
-    } else if (e.kind === 'summon') {
-      effRows.push(`<div class="dc-eff-row">🤖 Summon ${escapeHtml(e.name)} (${e.maxHp} HP)</div>`);
-    } else if (e.kind === 'buff') {
-      effRows.push(`<div class="dc-eff-row">${e.amount < 0 ? '🔻' : '⚡'} <strong>${escapeHtml(buffLabel(e.stat, e.amount))}</strong> - ${e.duration}t <span class="dc-dim">(${e.target})</span></div>`);
-    } else if (e.kind === 'status') {
-      effRows.push(`<div class="dc-eff-row">🎯 ${formatStatusEffectText(e.status, e.value, e.element)} - ${e.duration}t</div>`);
-    } else if (e.kind === 'place_zone') {
-      const ico = e.zoneKind === 'trap' ? '🪤' : e.zoneKind === 'puddle' ? '🧪' : '💠';
-      effRows.push(`<div class="dc-eff-row">${ico} ${escapeHtml(e.name)} (${e.duration}t)</div>`);
-      if (e.allyEffects?.length) effRows.push(`<div class="dc-eff-row sub">↳ Allies: ${e.allyEffects.map(formatZoneSubEffect).join(', ')}</div>`);
-      if (e.enemyEffects?.length) effRows.push(`<div class="dc-eff-row sub">↳ Foes: ${e.enemyEffects.map(formatZoneSubEffect).join(', ')}</div>`);
-      if (e.effects.length > 0) effRows.push(`<div class="dc-eff-row sub">↳ ${e.effects.map(formatZoneSubEffect).join(', ')}</div>`);
-    } else if (e.kind === 'detonate_trap') {
-      effRows.push(`<div class="dc-eff-row">💣 Detonate friendly trap</div>`);
-    } else if (e.kind === 'tick_poisons') {
-      effRows.push(`<div class="dc-eff-row">☠️ Trigger all poisons immediately</div>`);
-    } else if (e.kind === 'spread_poisons') {
-      effRows.push(`<div class="dc-eff-row">☠️ Spread poisons (${e.radius} tiles)</div>`);
-    } else if (e.kind === 'trigger_puddle') {
-      effRows.push(`<div class="dc-eff-row">🧪 Force-trigger puddle tick</div>`);
-    } else if (e.kind === 'expand_puddles') {
-      effRows.push(`<div class="dc-eff-row">🧪 Expand touched puddles +1t</div>`);
-    } else if (e.kind === 'ignite_puddles') {
-      effRows.push(`<div class="dc-eff-row">🔥 Ignite puddles (+${e.bonusDmg} dmg)</div>`);
-    } else if (e.kind === 'all_reactions') {
-      effRows.push(`<div class="dc-eff-row">⚗️ Trigger all 3 reactions</div>`);
-    } else if (e.kind === 'push_to_puddle') {
-      effRows.push(`<div class="dc-eff-row">💨 Pull foes toward nearest puddle</div>`);
-    }
-  }
-
-  const tags: string[] = [];
-  if (s.breaksInvisibility === false) tags.push('<span class="dc-tag stealth">Stealth-safe</span>');
-  if (s.chargeConsume) tags.push(`<span class="dc-tag charge">Uses up to ${s.chargeConsume} Charge</span>`);
-  if (s.selfHpCostPct) tags.push(`<span class="dc-tag" style="color:#fca5a5;border-color:#dc2626;">-${s.selfHpCostPct}% HP</span>`);
+  const effectsHtml = renderSpellEffectsHtml(describeSpellEffects(s, { critMult }), 'tooltip');
 
   return `
     <div class="spell-tooltip dofus-card">
@@ -2490,9 +2552,9 @@ function buildDofusSpellTooltip(
         <div class="dc-meta-row"><span>Casts/turn <strong>${s.maxCastsPerTurn}</strong></span>${s.maxCastsPerTarget ? `<span>Per target <strong>${s.maxCastsPerTarget}</strong></span>` : s.cooldown > 0 ? `<span>Cooldown <strong>${s.cooldown}t</strong></span>` : ''}</div>
         <div class="dc-meta-row"><span>Crit <strong>${critChance}%</strong> <span class="dc-crit-bang">!</span>${critExtra}</span>${s.cooldown > 0 && s.maxCastsPerTarget ? `<span>Cooldown <strong>${s.cooldown}t</strong></span>` : ''}</div>
       </div>
-      <div class="dc-desc">${escapeHtml(s.description)}${tags.length > 0 ? `<div class="dc-tags">${tags.join('')}</div>` : ''}</div>
+      <div class="dc-desc">${escapeHtml(describeSpellSummary(s))}</div>
       <div class="dc-sec-label">EFFECTS</div>
-      <div class="dc-effects">${effRows.join('')}</div>
+      <div class="dc-effects">${effectsHtml}</div>
       <div class="dc-foot">Drag to reorder in spell bar</div>
     </div>
   `;

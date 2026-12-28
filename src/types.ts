@@ -408,7 +408,6 @@ export type CritCondition = 'backstab' | 'from_invisibility' | 'target_marked' |
 export interface Spell {
   id: string;
   name: string;
-  description: string;
   element: SpellElement;
   unlockLevel: number;
   apCost: number;

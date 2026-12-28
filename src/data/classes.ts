@@ -16,6 +16,21 @@ export const CLASS_ELEMENTS: Record<HeroClassId, [ElementId, ElementId, ElementI
   alchemist:  ['fire',  'water', 'light'],
 };
 
+export const CLASS_INFO: Record<HeroClassId, { title: string; role: string; passive: string }> = {
+  berserker:  { title: 'Berserker', role: 'Bruiser / Life-Drain', passive: 'Sacrifices HP for heavy bursts; lower HP grants bonus damage and resistance.' },
+  archer:     { title: 'Archer', role: 'Long-Range DPS / Control', passive: 'Kites at long range with line/diagonal pushback, traps, and MP drain.' },
+  healer:     { title: 'Healer', role: 'Support / Sustain', passive: 'Mends and cleanses allies with dual-purpose Light/Water/Wind spells and glyphs.' },
+  paladin:    { title: 'Paladin', role: 'Tank / Aura Support', passive: 'Locks foes with Taunt and projects moving Protection, Dread, or Sanctuary auras.' },
+  artificer:  { title: 'Artificer', role: 'Turrets / Artillery', passive: 'Deploys adaptive Clockwork Turrets and Shield Beacons with traps and AP drain.' },
+  summoner:   { title: 'Summoner', role: 'Pets / Hybrid Control', passive: 'Commands adaptive Sprites and heavy-locking Golems while buffing and hexing.' },
+  mage:       { title: 'Elementalist Mage', role: 'AoE Burst / Utility', passive: 'Controls the board with wide AoEs, teleports, swaps, and resistance shreds.' },
+  martial:    { title: 'Martial Artist', role: 'Melee Combo / Lock', passive: 'Rapid low-AP melee combos, knockbacks, self-sustain, and Grapple lockdowns.' },
+  assassin:   { title: 'Assassin', role: 'Stealth / Traps / Crits', passive: 'Guaranteed crits from stealth, backstab, or Mark; stealth-safe traps and escalating poisons.' },
+  placer:     { title: 'Placer', role: 'Reposition / Tank', passive: 'Hoists and hurls allies or enemies into zones, with high resistances and displacement.' },
+  spellsword: { title: 'Spellsword', role: 'Melee-Caster Hybrid', passive: 'Builds Arcane Charges with melee strikes and spends them to empower ranged AoE spells.' },
+  alchemist:  { title: 'Alchemist', role: 'Zones / Reactions', passive: 'Throws dual-effect Fire/Water/Light puddles that trigger elemental reactions on overlap.' },
+};
+
 export function createAllHeroes(): Hero[] {
   return [
     {
