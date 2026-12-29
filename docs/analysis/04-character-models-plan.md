@@ -10,7 +10,7 @@
 ### Unit Inventory
 | Category | Count | Source |
 | --- | --- | --- |
-| Playable hero classes | **12** (8 existing + 4 planned) | `src/data/classes.ts`, `docs/03-new-classes-design.md` |
+| Playable hero classes | **12** (all implemented; `berserker` replaced `brawler`) | `src/data/classes.ts` |
 | Enemies & bosses | **9** (7 regular + 2 bosses) | `src/data/enemies.ts` |
 | Summons | **3** (`turret`, `sprite`, `golem`) | `src/render/sprites.ts` |
 | Hub NPCs | Variable | `src/data/hubMaps.ts` |
@@ -18,7 +18,7 @@
 
 ### Current Bottleneck
 `SpriteTextureCache` in `src/render/pixiTheme.ts` bakes each unit from `src/render/sprites.ts` **once at `time = 0.8`** into a static PixiJS `Texture`. As a result:
-- Visuals remain capped at geometric Canvas2D silhouettes rather than painterly Dofus-Unity sprites.
+- Visuals remain capped at geometric Canvas2D silhouettes rather than expressive, Flash/vector-inspired tactical RPG sprites.
 - Per-frame animation from `sprites.ts` (cape sway, walk stride, wing flap, blinking, shield/buff auras) is frozen in the cached texture.
 - Facing is limited to a 1-bit horizontal flip (`1 | -1`), with no front/back distinction on the isometric grid.
 
@@ -62,13 +62,13 @@ export function facingFromDelta(dx: number, dy: number, fallback: IsoFacing = 's
 }
 ```
 
-> **Note on future mechanics:** Storing `IsoFacing` directly on `UnitAnimState` (and optionally on `CombatUnit` later) lays the exact groundwork needed for `assassin` **backstab** facing checks specified in `docs/03-new-classes-design.md`.
+> **Note on existing mechanics:** `CombatUnit.facing?: GridPos` is already implemented for `assassin` **backstab** facing checks (`updateFacing` and `isBackstab` in `src/engine/combat.ts`). Keep `CombatUnit.facing` as `GridPos` for gameplay math; `UnitAnimState.facing: IsoFacing` is the visual facing derived from movement/cast deltas.
 
 ---
 
 ## 3. Future Equipment Visuals Architecture (Attachment Sockets)
 
-`GearSlot` in `src/types.ts` defines `'weapon' | 'hat' | 'cloak' | 'trinket'`. Visual sockets cover the three visible Dofus slots (`trinket` remains stats-only):
+`GearSlot` in `src/types.ts` defines `'weapon' | 'hat' | 'cloak' | 'trinket'`. Visual sockets cover the three visible tactical RPG slots (`trinket` remains stats-only):
 
 ```ts
 export type VisualGearSlot = 'hat' | 'cloak' | 'weapon';
@@ -95,6 +95,7 @@ export interface SocketTransform {
   rot?: number;
   scale?: number;
   z: 'behind' | 'front';
+  mirrorFlip?: boolean; // optional override for asymmetric weapons/cloaks
 }
 
 export interface UnitVisualDef {
@@ -121,7 +122,7 @@ export interface ItemVisualDef {
 - **Default Z-order:**
   - `front` view (`se` / `sw`): `cloak` → `'behind'`; `hat`, `weapon` → `'front'`.
   - `back` view (`ne` / `nw`): `weapon` → `'behind'`; `cloak`, `hat` → `'front'`.
-- **Automatic mirroring:** Applying `unitRoot.scale.x = mirrorX * unitScale` mirrors the body and every child socket/attachment together with zero extra art.
+- **Automatic mirroring:** Applying `unitRoot.scale.x = mirrorX * unitScale` mirrors the body and every child socket/attachment together with zero extra art. For asymmetric gear in Phase 4, use `mirrorFlip` on `SocketTransform` or author symmetric/facing-aware item art.
 - **Graceful fallback:**
   - If a unit has no `textures` defined, `UnitRig` uses `SpriteTextureCache` (`src/render/sprites.ts`).
   - If an equipped item has no `visualId` or the unit has no matching socket, that slot renders nothing.
@@ -135,13 +136,14 @@ export interface ItemVisualDef {
 | --- | --- | --- |
 | `src/types.ts` | Modify | Add `IsoFacing`, `IsoView`, `VisualGearSlot`. Add optional `visualId?: string` on `GearItemTemplate` and `GearItem`. Add optional `equippedVisuals?: Partial<Record<VisualGearSlot, string>>` on `CombatUnit`. |
 | `src/engine/iso.ts` | Modify | Add `facingToView(facing)` and `facingFromDelta(dx, dy, fallback)`. |
-| `src/engine/combat.ts` | Modify | When spawning a player `CombatUnit` from a `Hero`, populate `equippedVisuals` by mapping each equipped `VisualGearSlot` to its `visualId` (if defined). |
-| `src/render/sprites.ts` | Modify | Widen `UnitAnimState.facing` from `1 | -1` to `IsoFacing` (default `'se'`); update `createDefaultAnim(facing: IsoFacing = 'se')`. Keep legacy Canvas2D drawing compatible by calling `facingToView(anim.facing).mirrorX`. |
+| `src/data/items.ts` | Modify | In `rollItemInstance`, forward optional `visualId` from `GearItemTemplate` onto `GearItem`. |
+| `src/engine/dungeon.ts` | Modify | Add `extractEquippedVisuals(equipment)` and populate `equippedVisuals` in `createHeroUnit`. |
+| `src/render/sprites.ts` | Modify | Widen `UnitAnimState.facing` from `1 | -1` to `IsoFacing` (default `'se'`); update `createDefaultAnim(facing: IsoFacing = 'se')`. Keep legacy Canvas2D drawing and `drawCreaturePuppet` compatible via `facingToView(anim.facing).mirrorX`. Update `drawHeroPortrait` and `drawUnitPortrait` to use `'se'`. |
 | `src/render/renderTypes.ts` | Modify | Widen `DyingUnitVisual.facing` to `IsoFacing`. Add optional `hubPlayerEquipment?: Partial<Record<VisualGearSlot, string>>` on `RenderContextData`. |
 | `src/main.ts` | Modify | Set initial facings (`'se'` for players/hub hero, `'nw'` for enemies). Update movement step and spell-cast facing via `facingFromDelta(dx, dy, anim.facing)`. Pass active hub hero's `equippedVisuals` into `RenderContextData`. |
 | `src/render/unitVisuals.ts` | **New** | Registry of `UnitVisualDef` and `ItemVisualDef`, async PixiJS `Assets` loader/cache for painted unit and item textures, and fallback lookup helpers. |
-| `src/render/pixiTheme.ts` | Modify | Keep `SpriteTextureCache` strictly as the procedural fallback. Remove `shield`/`hasBuff` from the texture cache key once live auras move to PixiJS. |
-| `src/render/pixiRenderer.ts` | Modify | Render each unit as a `UnitRig` `Container` (`behindLayer`, `bodySprite`, `frontLayer`) with `unitRoot.scale.x = mirrorX * unitScale`. Drive Option 1 procedural motion on `unitRoot`. Mirror `xrayLayer` occlusion silhouettes to match `facing`. |
+| `src/render/pixiTheme.ts` | Modify | Keep `SpriteTextureCache` strictly as the procedural fallback, baking canonical `'se'` facing without baked shield/buff auras. |
+| `src/render/pixiRenderer.ts` | Modify | Render each unit as a `UnitRig` `Container` (`behindLayer`, `bodySprite`, `frontLayer`) with `unitRoot.scale.x = mirrorX * unitScale`. Drive Option 1 procedural motion on `unitRoot`. Preserve `creatureMode` puppet bypass and `invisibleTurns` alpha (`0.42`). Mirror `xrayLayer` occlusion silhouettes to match `facing`. |
 | `src/render/pixiOverlays.ts` | Modify | Add `drawLiveUnitAuras()` to render animated 60 FPS shield bubbles and rising buff sparkles, replacing baked Canvas2D `drawAuraOverlays`. |
 
 ---
@@ -161,17 +163,30 @@ All motion runs per-frame on `UnitRig` (`unitRoot`) at 60 FPS with zero extra sp
 
 ---
 
-## 6. Asset Production, Normalization & QA Pipeline
+## 6. Asset Production, Style Lock & QA Pipeline
 
 ### Technical Spec
 - **Canvas sizes:** `128×160` px (standard heroes, enemies, summons, NPCs), `180×220` px (bosses), `64×64` px (item attachments).
 - **Pivot / Anchor:** Bottom-center feet pivot at `anchor = (0.5, 0.88)` so sprites stand cleanly on isometric tile centers.
 - **Format:** Transparent RGBA PNG packed into PixiJS `Spritesheet` atlases under `public/assets/sprites/`.
+- **Background & cutout hygiene:** Neutral isolated cutout only—zero baked text labels, turnaround titles, perspective grids, scenery props, or ground rings.
 
-### Consistency & QA
-1. **Single style-seed workflow:** Approve one hero `front` sprite (`brawler` `front`) first; generate `brawler` `back` and the rest of the roster referencing that approved seed so line weight, proportions, and palette do not drift.
-2. **Alpha & edge checks (`create-game-assets` skill):** Run `asset_report.py --require-alpha` to reject opaque backgrounds or fake checkerboards, and inspect cut-out edges over both light (`hub`) and dark (`goblin_outpost` / `bramble_bog`) tiles for halos.
-3. **Provenance log:** Record every asset's source tool/prompt/license in `public/assets/sprites/manifest.json` for Steam AI-disclosure compliance.
+### Style Bible & Non-IP Guardrails
+- **Target aesthetic:** Franco-Belgian tactical 2D / Flash-vector inspired—clean tapered dark ink curves, expressive compact silhouettes, and soft 2-step cel/gradient fills.
+- **Proportion budget:** Short/chibi-leaning torso with exaggerated extremities (boots, gloves, hats, weapons) so gear reads clearly at isometric board scale. Scale boss silhouettes (`gobking`) up to `180×220` while keeping the same line weight ratio.
+- **Anti-drift bans:** No PBR/3D renders, no heavy rim-light bloom, no noisy cross-hatching or painterly micro-texture, and no anime/JRPG boilerplate proportions.
+- **Reference quarantine:** Never pass copyrighted game character screenshots as image inputs. Only reference the approved project style anchor (`berserker` `front`) plus written style tokens and hex palettes.
+- **Portrait consistency:** Derive HUD portraits (`drawUnitPortrait` / `drawHeroPortrait`) from the approved `front` head/bust crop rather than unanchored separate prompts.
+
+### Consistency & Automated QA
+1. **Single style-seed workflow:** Approve one hero `front` sprite (`berserker` `front`) first; generate `berserker` `back` and the rest of the roster referencing that approved seed so line weight, proportions, and palette do not drift.
+2. **Alpha, bounds & edge checks (`create-game-assets` skill):**
+   - Run `asset_report.py --require-alpha` to reject opaque backgrounds or fake checkerboards.
+   - Verify exact dimensions (`128×160`, `180×220`, `64×64`) and non-empty alpha bounds centered near `(0.5, 0.88)` so feet neither float nor clip.
+   - Inspect cut-out edges composited over both light (`hub`) and dark (`goblin_outpost` / `bramble_bog`) tiles for bright halos or fringe boxes.
+   - Check `front` vs. `back` silhouette balance so `mirrorX` in `UnitRig` stays visually balanced.
+3. **One-axis revision rule:** When a draft misses, adjust only one axis per pass (*detail density*, *palette saturation*, or *silhouette/proportions*).
+4. **Provenance log:** Record every asset's source tool/prompt/license and QA pass status in `public/assets/sprites/manifest.json` for Steam AI-disclosure compliance.
 
 ---
 
@@ -180,9 +195,10 @@ All motion runs per-frame on `UnitRig` (`unitRoot`) at 60 FPS with zero extra sp
 | Phase | Scope | Est. Effort | Done Criteria |
 | --- | --- | --- | --- |
 | **Phase 1 — Engine Plumbing** | `IsoFacing` 4-dir, `UnitRig` container + socket support, `liveAuraLayer`, procedural fallback | ~2–3h | Zero new art needed; all existing units render and animate identically with 4-dir facing + live auras |
-| **Phase 2 — 3-Unit PoC** | Painted `front` + `back` sprites for `brawler`, `goblin`, `gobking` + 1 test `hat` or `weapon` attachment | ~2–3h | Verified socket alignment, mirroring across all 4 facings, and x-ray occlusion in live combat |
-| **Phase 3 — Full Roster** | Remaining 11 heroes, 7 enemies, 1 boss, 3 summons, Hub NPCs, HUD portraits using `front` sprite | ~2–3 days | All units use cohesive painted sprites with clean alpha and manifest entries |
-| **Phase 4 — Equipment Visuals** | Populate `visualId` on gear templates and tune per-class socket coordinates | Ongoing | Equipped `hat`, `cloak`, and `weapon` render cleanly in front/back/mirrored views |
+| **Phase 1.5 — Style-Lock Gate** | Non-character swatch/line-weight check + `berserker` `front` anchor approved in-engine | ~1h | Palette contrast, tapered ink weight, and cutout edges pass over both `hub` and `bramble_bog` tiles |
+| **Phase 2 — 3-Unit PoC** | Painted `front` + `back` sprites for `berserker`, `goblin`, `gobking` + 1 test `hat` or `weapon` attachment | ~2–3h | Verified socket alignment, mirroring across all 4 facings, and x-ray occlusion in live combat |
+| **Phase 3 — Full Roster** | Remaining 11 heroes, 7 enemies, 1 boss, 3 summons, Hub NPCs, HUD portraits cropped from `front` sprite | ~2–3 days | All units use cohesive painted sprites with clean alpha and manifest entries |
+| **Phase 4 — Equipment Visuals** | Populate `visualId` on gear templates and tune per-class socket coordinates (`mirrorFlip` if needed) | Ongoing | Equipped `hat`, `cloak`, and `weapon` render cleanly in front/back/mirrored views |
 
 ### Verification Checklist
 - **Automated:** `npm run build` (0 TS/oxlint errors) and `npm test` (26/26 passing).
@@ -190,3 +206,4 @@ All motion runs per-frame on `UnitRig` (`unitRoot`) at 60 FPS with zero extra sp
   - Verify units update facing across all 4 diagonals (`se`, `sw`, `ne`, `nw`) during movement and spell casts.
   - Verify pillar x-ray ghost silhouettes mirror correctly when an occluded unit changes facing.
   - Verify fallback units (no painted texture yet) and items (no `visualId` yet) render without console errors.
+  - Verify `asset_report.py --require-alpha` and light/dark tile fringe checks pass on every committed sprite.

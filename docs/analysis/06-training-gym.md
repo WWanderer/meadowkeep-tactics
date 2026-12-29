@@ -4,7 +4,12 @@
 
 Add an overworld Training Gym room with a trainer NPC who spawns configurable, motionless, actionless punching bags on a fixed arena. This gives players a safe sandbox to test hero builds and combos, and gives agents a deterministic arena for debugging spells.
 
-Source idea: [training-gym.md](file:///C:/Users/Matthias/.gemini/antigravity/worktrees/dofus-clone/ideas_and_training_design/docs/ideas/training-gym.md).
+Source idea: 
+New room in the overworld with an npc.
+Npc gives the option to train with motionless/actionless punching bags.
+Npc gives options for number of bags (1-4) and hp of the bags (100-1000-5000-10000)
+Map is fixed, allow the player to place the punching bags during prep phase.
+This might also be useful for agents when debugging a spell is needed.
 
 ## Overworld Integration
 

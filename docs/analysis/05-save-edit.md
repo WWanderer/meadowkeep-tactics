@@ -4,7 +4,9 @@
 
 Make `SAVE_VERSION` bumps painless during development. When old saves are reset on load (`src/engine/save.ts`), a minimal dev-only Save Editor lets developers immediately set hero levels and stock crafting materials without grinding or hand-editing `localStorage`.
 
-Source idea: [save-edit.md](file:///C:/Users/Matthias/.gemini/antigravity/worktrees/dofus-clone/ideas_and_training_design/docs/ideas/save-edit.md).
+Source idea: 
+There should be a save edit function when in dev mode that allows to set the level of the heroes as well as give ample crafting materials.
+That would allow painless save version upgrades when developing the game while the save states are not guaranteed to be backwards compatible
 
 ## Scope & Decisions
 
