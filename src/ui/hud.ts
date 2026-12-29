@@ -76,6 +76,7 @@ import {
   type SetId,
   type Spell,
   type SpellElement,
+  type TrainingConfig,
 } from '../types.ts';
 
 export interface HudCallbacks {
@@ -86,6 +87,12 @@ export interface HudCallbacks {
   onSetSfxVolume: (v: number) => void;
   onSetMusicVolume: (v: number) => void;
   onResetSave: () => void;
+  onOpenDevSave?: () => void;
+  onDevSetAllHeroesLevel?: (level: number) => void;
+  onDevGrantAllMaterials?: () => void;
+  onDevResetAllMaterials?: () => void;
+  onDevGrantGold?: () => void;
+  onDevResetGold?: () => void;
   onZoomChange: (delta: number) => void;
   onZoomReset: () => void;
   onToggleCreatureMode: () => void;
@@ -119,6 +126,9 @@ export interface HudCallbacks {
   onCampfireRest: () => void;
   onCampfireSharpen: () => void;
   onSelectEventChoice: (choiceIdx: number) => void;
+  onStartTraining?: (config: TrainingConfig) => void;
+  onResetTraining?: () => void;
+  onLeaveTraining?: () => void;
 }
 
 const SLOTS: GearSlot[] = ['weapon', 'hat', 'cloak', 'trinket'];
@@ -271,14 +281,20 @@ export class HudView {
           <button id="btn-zoom-in">+</button>
         </div>
         ${mode === 'combat' ? `<button id="btn-creatures" class="${creatureMode ? 'primary' : ''}" title="Toggle Creature Mode (C)">🐾 Creatures</button>` : ''}
-        ${mode === 'combat' ? '<button id="btn-map">🗺️ Map</button>' : ''}
+        ${mode === 'combat' && !combat?.isTraining ? '<button id="btn-map">🗺️ Map</button>' : ''}
         <button id="btn-party">🛡️ Party & Gear</button>
         <button id="btn-quests">📜 Quests${questBadge}</button>
         <div class="audio-wrap">
           <button id="btn-audio">${audioIcon} Audio</button>
           ${audioPopover}
         </div>
-        ${mode === 'combat' ? '<button id="btn-retreat" class="danger">Retreat</button>' : '<button id="btn-reset">Reset</button>'}
+        ${
+          mode === 'combat'
+            ? combat?.isTraining
+              ? '<button id="btn-training-reset">Reset</button><button id="btn-training-leave" class="danger">Leave Training</button>'
+              : '<button id="btn-retreat" class="danger">Retreat</button>'
+            : `${import.meta.env.DEV ? '<button id="btn-dev-save" title="Dev Save Editor">DEV</button>' : ''}<button id="btn-reset">Reset</button>`
+        }
       </div>
     `;
 
@@ -301,9 +317,12 @@ export class HudView {
     this.topEl.querySelector<HTMLInputElement>('#rng-sfx')?.addEventListener('input', (e) => {
       this.cb.onSetSfxVolume(Number((e.target as HTMLInputElement).value));
     });
+    this.topEl.querySelector('#btn-dev-save')?.addEventListener('click', () => this.cb.onOpenDevSave?.());
     this.topEl.querySelector('#btn-reset')?.addEventListener('click', () => {
       if (window.confirm('Reset all saved progress, gold, gear, and quests?')) this.cb.onResetSave();
     });
+    this.topEl.querySelector('#btn-training-reset')?.addEventListener('click', () => this.cb.onResetTraining?.());
+    this.topEl.querySelector('#btn-training-leave')?.addEventListener('click', () => this.cb.onLeaveTraining?.());
     this.topEl.querySelector('#btn-retreat')?.addEventListener('click', () => this.cb.onRetreatDungeon());
   }
 
@@ -700,6 +719,70 @@ export class HudView {
     this.modalEl.innerHTML = '';
   }
 
+  public openDevSaveModal(save: SaveState): void {
+    const curLv = save.party[0]?.level ?? 1;
+    this.setModalHtml('dev_save', `
+      <div class="modal-card modal-sm">
+        <div class="modal-header">
+          <h2>🛠️ Dev Save Editor</h2>
+          <button id="m-close">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="subcard">
+            <div class="craft-section-label">Hero Level (1–20)</div>
+            <div style="display:flex;gap:8px;align-items:center;margin:8px 0;">
+              <input id="dev-level-range" type="range" min="1" max="20" value="${curLv}" style="flex:1;" />
+              <input id="dev-level-num" type="number" min="1" max="20" value="${curLv}" style="width:60px;" />
+            </div>
+            <button id="btn-dev-apply-level" class="primary" style="width:100%;">Apply Level to All Heroes</button>
+          </div>
+          <div class="subcard">
+            <div class="craft-section-label">Crafting Materials</div>
+            <div style="display:flex;gap:8px;margin-top:8px;">
+              <button id="btn-dev-grant-mats" style="flex:1;">+99 All Materials</button>
+              <button id="btn-dev-reset-mats" class="danger" style="flex:1;">Reset Materials</button>
+            </div>
+          </div>
+          <div class="subcard">
+            <div class="craft-section-label">Gold</div>
+            <div style="display:flex;gap:8px;margin-top:8px;">
+              <button id="btn-dev-grant-gold" style="flex:1;">+9999g</button>
+              <button id="btn-dev-reset-gold" class="danger" style="flex:1;">Reset Gold</button>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button id="m-close-2">Close</button>
+        </div>
+      </div>
+    `);
+    const rangeEl = this.modalEl.querySelector<HTMLInputElement>('#dev-level-range');
+    const numEl = this.modalEl.querySelector<HTMLInputElement>('#dev-level-num');
+    rangeEl?.addEventListener('input', () => {
+      if (numEl) numEl.value = rangeEl.value;
+    });
+    numEl?.addEventListener('input', () => {
+      if (rangeEl) rangeEl.value = numEl.value;
+    });
+    this.modalEl.querySelector('#btn-dev-apply-level')?.addEventListener('click', () => {
+      this.cb.onDevSetAllHeroesLevel?.(Number(numEl?.value ?? curLv));
+    });
+    this.modalEl.querySelector('#btn-dev-grant-mats')?.addEventListener('click', () => {
+      this.cb.onDevGrantAllMaterials?.();
+    });
+    this.modalEl.querySelector('#btn-dev-reset-mats')?.addEventListener('click', () => {
+      this.cb.onDevResetAllMaterials?.();
+    });
+    this.modalEl.querySelector('#btn-dev-grant-gold')?.addEventListener('click', () => {
+      this.cb.onDevGrantGold?.();
+    });
+    this.modalEl.querySelector('#btn-dev-reset-gold')?.addEventListener('click', () => {
+      this.cb.onDevResetGold?.();
+    });
+    this.modalEl.querySelector('#m-close')?.addEventListener('click', () => this.cb.onCloseModal());
+    this.modalEl.querySelector('#m-close-2')?.addEventListener('click', () => this.cb.onCloseModal());
+  }
+
   public openNpcModal(npc: HubNpc, save: SaveState): void {
     if (npc.role === 'anvil') {
       this.openPartyModal(save, 'forge', false);
@@ -713,8 +796,99 @@ export class HudView {
       this.openShopModal(npc, save);
       return;
     }
+    if (npc.role === 'trainer') {
+      this.openTrainingModal(npc.greeting);
+      return;
+    }
     // Warden -> Expedition Launcher (pick Dungeon + Difficulty)
     this.openExpeditionLauncher(npc.greeting);
+  }
+
+  public openTrainingModal(
+    intro?: string,
+    initialConfig: TrainingConfig = { bagCount: 1, bagHp: 1000, bagResPct: 0 },
+  ): void {
+    const counts: TrainingConfig['bagCount'][] = [1, 2, 3, 4];
+    const hps: TrainingConfig['bagHp'][] = [100, 1000, 5000, 10000];
+    const resPcts: TrainingConfig['bagResPct'][] = [0, 25, 50];
+    const cfg: TrainingConfig = { ...initialConfig };
+
+    const render = () => {
+      const countBtns = counts
+        .map((c) => `<button type="button" class="tab-btn tr-count-btn ${cfg.bagCount === c ? 'active' : ''}" data-count="${c}">${c}</button>`)
+        .join('');
+      const hpBtns = hps
+        .map((h) => `<button type="button" class="tab-btn tr-hp-btn ${cfg.bagHp === h ? 'active' : ''}" data-hp="${h}">${h.toLocaleString()}</button>`)
+        .join('');
+      const resBtns = resPcts
+        .map((r) => `<button type="button" class="tab-btn tr-res-btn ${cfg.bagResPct === r ? 'active' : ''}" data-res="${r}">${r}%</button>`)
+        .join('');
+
+      this.setModalHtml('training_config', `
+        <div class="modal-card modal-sm">
+          <div class="modal-header">
+            <h2>🥊 Training Gym</h2>
+            <button id="m-close">✕</button>
+          </div>
+          <div class="modal-body">
+            ${intro ? `<p class="muted">${escapeHtml(intro)}</p>` : ''}
+            <div class="craft-section-label">Punching Bags</div>
+            <div class="tabs">${countBtns}</div>
+            <div class="craft-section-label" style="margin-top:8px;">Bag HP</div>
+            <div class="tabs">${hpBtns}</div>
+            <div class="craft-section-label" style="margin-top:8px;">Resistance (All Elements)</div>
+            <div class="tabs">${resBtns}</div>
+          </div>
+          <div class="modal-footer">
+            <button id="m-close-2">Cancel</button>
+            <button id="btn-start-training" class="primary">Start Training</button>
+          </div>
+        </div>
+      `);
+      this.modalEl.querySelectorAll<HTMLButtonElement>('.tr-count-btn').forEach((b) => {
+        b.addEventListener('click', () => {
+          cfg.bagCount = Number(b.dataset.count) as TrainingConfig['bagCount'];
+          render();
+        });
+      });
+      this.modalEl.querySelectorAll<HTMLButtonElement>('.tr-hp-btn').forEach((b) => {
+        b.addEventListener('click', () => {
+          cfg.bagHp = Number(b.dataset.hp) as TrainingConfig['bagHp'];
+          render();
+        });
+      });
+      this.modalEl.querySelectorAll<HTMLButtonElement>('.tr-res-btn').forEach((b) => {
+        b.addEventListener('click', () => {
+          cfg.bagResPct = Number(b.dataset.res) as TrainingConfig['bagResPct'];
+          render();
+        });
+      });
+      this.modalEl.querySelector('#btn-start-training')?.addEventListener('click', () => {
+        this.cb.onStartTraining?.({ ...cfg });
+      });
+      this.modalEl.querySelector('#m-close')?.addEventListener('click', () => this.cb.onCloseModal());
+      this.modalEl.querySelector('#m-close-2')?.addEventListener('click', () => this.cb.onCloseModal());
+    };
+    render();
+  }
+
+  public openTrainingSummary(config: TrainingConfig): void {
+    this.setModalHtml('training_summary', `
+      <div class="modal-card modal-sm">
+        <div class="modal-header">
+          <h2>🥊 Training Complete</h2>
+        </div>
+        <div class="modal-body">
+          <p class="muted">All punching bags defeated (${config.bagCount} × ${config.bagHp.toLocaleString()} HP, ${config.bagResPct}% Res). No XP, gold, loot, or quest progress is awarded in training.</p>
+        </div>
+        <div class="modal-footer">
+          <button id="btn-tr-leave">Return to Gym</button>
+          <button id="btn-tr-again" class="primary">Train Again</button>
+        </div>
+      </div>
+    `);
+    this.modalEl.querySelector('#btn-tr-again')?.addEventListener('click', () => this.cb.onResetTraining?.());
+    this.modalEl.querySelector('#btn-tr-leave')?.addEventListener('click', () => this.cb.onLeaveTraining?.());
   }
 
   public openExpeditionLauncher(intro?: string): void {

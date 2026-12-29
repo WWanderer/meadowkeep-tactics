@@ -632,6 +632,7 @@ export interface CombatUnit {
   enemyKind?: EnemyKind;
   ownerUnitId?: string;
   isSummon?: boolean;
+  isTrainingDummy?: boolean;
   summonKind?: SummonKind;
   immobile?: boolean;
   heavyLocker?: boolean;
@@ -769,6 +770,7 @@ export interface CombatState {
   defeatedEnemies: EnemyKind[];
   zones: GroundZone[];
   isElite?: boolean;
+  isTraining?: boolean;
   dungeonId?: DungeonId;
   difficulty?: DifficultyId;
   archetype?: MapArchetype;
@@ -856,10 +858,18 @@ export interface Quest {
   turnedIn: boolean;
 }
 
+export type HubMapId = 'town_square' | 'dungeon_gate' | 'training_gym';
+
+export interface TrainingConfig {
+  bagCount: 1 | 2 | 3 | 4;
+  bagHp: 100 | 1000 | 5000 | 10000;
+  bagResPct: 0 | 25 | 50;
+}
+
 export interface HubNpc {
   id: string;
   name: string;
-  role: 'quest' | 'merchant' | 'anvil' | 'warden';
+  role: 'quest' | 'merchant' | 'anvil' | 'warden' | 'trainer';
   pos: GridPos;
   color: string;
   accentColor: string;
@@ -867,14 +877,14 @@ export interface HubNpc {
 }
 
 export interface HubMap {
-  id: 'town_square' | 'dungeon_gate';
+  id: HubMapId;
   name: string;
   width: number;
   height: number;
   tiles: TileType[][];
   npcs: HubNpc[];
   spawnPos: GridPos;
-  exits: { pos: GridPos; targetMap: 'town_square' | 'dungeon_gate'; targetSpawn: GridPos; label: string }[];
+  exits: { pos: GridPos; targetMap: HubMapId; targetSpawn: GridPos; label: string }[];
   portal?: { pos: GridPos; label: string };
 }
 
@@ -889,7 +899,7 @@ export interface SaveState {
   quests: Quest[];
   dungeonsCleared: number;
   totalKills: number;
-  currentHubMap: 'town_square' | 'dungeon_gate';
+  currentHubMap: HubMapId;
   hubPos: GridPos;
   muted: boolean;
   musicMuted: boolean;

@@ -144,7 +144,9 @@ export function drawTacticalOverlays(g: Graphics, data: RenderContextData, iso: 
       const pts = diamond(sc.x, sc.y, hw - 1, hh - 0.5);
 
       if (state.phase === 'prep' && prepSet.has(key)) {
-        g.poly(pts).fill({ color: 0x3b82f6, alpha: 0.36 }).stroke({ color: 0x1d4ed8, alpha: 0.9, width: 1.6 });
+        const fillAlpha = state.isTraining ? 0.14 : 0.36;
+        const strokeAlpha = state.isTraining ? 0.35 : 0.9;
+        g.poly(pts).fill({ color: 0x3b82f6, alpha: fillAlpha }).stroke({ color: 0x1d4ed8, alpha: strokeAlpha, width: 1.6 });
       }
       if (!data.selectedSpell && threatAtkSet.has(key)) {
         g.poly(pts).fill({ color: 0xdc2626, alpha: 0.24 }).stroke({ color: 0xb91c1c, alpha: 0.65, width: 1.2 });

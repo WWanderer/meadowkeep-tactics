@@ -49,7 +49,7 @@ export function calcEnemyGuile(baseGuile: number, tier: GuileTier, enemyLevel: n
   return Math.round(baseGuile + (Math.max(1, enemyLevel) - 1) * GUILE_GROWTH_PER_LEVEL[tier]);
 }
 
-function createHeroUnit(
+export function createHeroUnit(
   hero: Hero,
   pos: GridPos,
   blessings: Blessing[],

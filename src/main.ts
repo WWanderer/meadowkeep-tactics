@@ -12,10 +12,15 @@ import {
   getReachableCellsForUnit,
   getUnitAt,
   moveUnit,
-  placeOrSwapHeroInPrep,
+  placeOrSwapUnitInPrep,
   previewSpellEffect,
   startCombat,
 } from './engine/combat.ts';
+import {
+  createTrainingCombat,
+  DEFAULT_TRAINING_CONFIG,
+  normalizeTrainingConfig,
+} from './engine/training.ts';
 import {
   calcRoomRewards,
   generateDungeonRoom,
@@ -55,7 +60,17 @@ import {
   unequipItem,
   upgradeHeroSpell,
 } from './engine/progression.ts';
-import { clearSave, createInitialSave, loadSave, persistSave } from './engine/save.ts';
+import {
+  clearSave,
+  createInitialSave,
+  grantAllMaterials,
+  grantGold,
+  loadSave,
+  persistSave,
+  resetAllMaterials,
+  resetGold,
+  setAllHeroesLevel,
+} from './engine/save.ts';
 import { PixiRenderer } from './render/pixiRenderer.ts';
 import type {
   DyingUnitVisual,
@@ -78,6 +93,7 @@ import {
   type MaterialId,
   type MysteryEvent,
   type SaveState,
+  type TrainingConfig,
 } from './types.ts';
 import { getTileInspectInfo, HudView } from './ui/hud.ts';
 
@@ -116,6 +132,7 @@ class GameApp {
   private runLoot: GearItem[] = [];
   private runMaterials: Partial<Record<MaterialId, number>> = {};
   private runKills = 0;
+  private trainingConfig: TrainingConfig = { ...DEFAULT_TRAINING_CONFIG };
 
   private selectedSpellId: string | null = null;
   private selectedPrepHeroId: string | null = null;
@@ -197,6 +214,46 @@ class GameApp {
         this.sound.syncGains();
         this.exitToHub(false);
         this.hud.showToast('Save reset.');
+      },
+      onOpenDevSave: () => {
+        if (!import.meta.env.DEV || this.mode !== 'hub') return;
+        this.openModal(() => this.hud.openDevSaveModal(this.save));
+      },
+      onDevSetAllHeroesLevel: (level) => {
+        if (!import.meta.env.DEV || this.mode !== 'hub') return;
+        setAllHeroesLevel(this.save, level);
+        persistSave(this.save);
+        this.refreshHud();
+        this.hud.openDevSaveModal(this.save);
+        this.hud.showToast(`All heroes set to Lv. ${this.save.party[0]?.level ?? level}.`);
+      },
+      onDevGrantAllMaterials: () => {
+        if (!import.meta.env.DEV || this.mode !== 'hub') return;
+        grantAllMaterials(this.save, 99);
+        persistSave(this.save);
+        this.refreshHud();
+        this.hud.showToast('Added +99 to all crafting materials.');
+      },
+      onDevResetAllMaterials: () => {
+        if (!import.meta.env.DEV || this.mode !== 'hub') return;
+        resetAllMaterials(this.save);
+        persistSave(this.save);
+        this.refreshHud();
+        this.hud.showToast('All crafting materials reset to 0.');
+      },
+      onDevGrantGold: () => {
+        if (!import.meta.env.DEV || this.mode !== 'hub') return;
+        grantGold(this.save, 9999);
+        persistSave(this.save);
+        this.refreshHud();
+        this.hud.showToast('Added +9999g.');
+      },
+      onDevResetGold: () => {
+        if (!import.meta.env.DEV || this.mode !== 'hub') return;
+        resetGold(this.save);
+        persistSave(this.save);
+        this.refreshHud();
+        this.hud.showToast('Gold reset to 0.');
       },
       onZoomChange: (delta) => {
         this.renderer.setZoom(this.renderer.zoom + delta);
@@ -389,7 +446,17 @@ class GameApp {
       onCampfireRest: () => this.handleCampfireRest(),
       onCampfireSharpen: () => this.handleCampfireSharpen(),
       onSelectEventChoice: (idx) => this.handleSelectEventChoice(idx),
+      onStartTraining: (config) => this.startTraining(config),
+      onResetTraining: () => this.startTraining(this.trainingConfig),
+      onLeaveTraining: () => this.exitToHub(false),
     });
+
+    if (import.meta.env.DEV) {
+      // oxlint-disable-next-line no-underscore-dangle -- documented dev-mode global hook
+      (window as Window & { __startTraining?: (cfg?: Partial<TrainingConfig>) => void }).__startTraining = (cfg) => {
+        this.startTraining(cfg ?? {});
+      };
+    }
 
     this.bindEvents();
     this.refreshHud();
@@ -827,6 +894,42 @@ class GameApp {
     }
   }
 
+  private startTraining(config: Partial<TrainingConfig>): void {
+    if (this.save.party.length === 0) {
+      this.hud.showToast('Pick at least 1 active hero in Party → Roster first.');
+      return;
+    }
+    this.trainingConfig = normalizeTrainingConfig(config);
+    this.mode = 'combat';
+    this.enemyActing = false;
+    this.outcomeHandled = false;
+    this.selectedSpellId = null;
+    this.selectedPrepHeroId = null;
+    this.hoveredTimelineUnitId = null;
+    this.hoveredBoardUnitId = null;
+    this.hoverCell = null;
+    this.floatingTexts = [];
+    this.vfxList = [];
+    this.particles = [];
+    this.dyingUnits = [];
+    this.hitStopTimer = 0;
+    this.renderer.panX = 0;
+    this.renderer.panY = 0;
+
+    this.combat = createTrainingCombat(this.save.party, this.trainingConfig);
+    this.sound.setTrack('dungeon');
+    this.unitVisualPos.clear();
+    this.unitAnims.clear();
+    this.unitFlash.clear();
+    for (const u of this.combat.units) {
+      this.unitVisualPos.set(u.id, { ...u.pos });
+      this.unitAnims.set(u.id, createDefaultAnim(u.team === 'player' ? 1 : -1));
+    }
+    this.closeModal();
+    this.sound.play('turn');
+    this.refreshHud();
+  }
+
   private exitToHub(showRetreatToast: boolean): void {
     this.runToken += 1;
     this.combat = null;
@@ -888,26 +991,27 @@ class GameApp {
     }
 
     if (state.phase === 'prep') {
-      const clickedHero = getUnitAt(state, cell);
-      if (clickedHero && clickedHero.team === 'player' && !this.selectedPrepHeroId) {
-        this.selectedPrepHeroId = clickedHero.id;
+      const clickedUnit = getUnitAt(state, cell);
+      const canSelect = (u: typeof clickedUnit) => Boolean(u && (state.isTraining || u.team === 'player'));
+      if (canSelect(clickedUnit) && !this.selectedPrepHeroId) {
+        this.selectedPrepHeroId = clickedUnit!.id;
         this.sound.play('click');
         return;
       }
       if (this.selectedPrepHeroId) {
-        if (clickedHero && clickedHero.id === this.selectedPrepHeroId) {
+        if (clickedUnit && clickedUnit.id === this.selectedPrepHeroId) {
           this.selectedPrepHeroId = null;
           return;
         }
-        const ok = placeOrSwapHeroInPrep(state, this.selectedPrepHeroId, cell);
+        const ok = placeOrSwapUnitInPrep(state, this.selectedPrepHeroId, cell);
         if (ok) {
           for (const u of state.units) {
-            if (u.team === 'player') this.unitVisualPos.set(u.id, { ...u.pos });
+            if (state.isTraining || u.team === 'player') this.unitVisualPos.set(u.id, { ...u.pos });
           }
           this.sound.play('step');
           this.selectedPrepHeroId = null;
-        } else if (clickedHero && clickedHero.team === 'player') {
-          this.selectedPrepHeroId = clickedHero.id;
+        } else if (canSelect(clickedUnit)) {
+          this.selectedPrepHeroId = clickedUnit!.id;
         }
       }
       return;
@@ -983,7 +1087,10 @@ class GameApp {
   }
 
   private async runEnemyTurnLoop(token: number): Promise<void> {
-    await sleep(360);
+    const initialActive = this.combat ? getActiveUnit(this.combat) : undefined;
+    if (!initialActive?.isTrainingDummy) {
+      await sleep(360);
+    }
     while (token === this.runToken && this.combat && this.combat.phase === 'active') {
       const active = getActiveUnit(this.combat);
       if (!active || (active.team !== 'enemy' && !active.isSummon)) break;
@@ -1041,6 +1148,13 @@ class GameApp {
   private checkPostActionOutcome(): boolean {
     if (!this.combat) return false;
     if (this.outcomeHandled) return true;
+    if (this.combat.isTraining && (this.combat.phase === 'victory' || this.combat.phase === 'defeat')) {
+      this.outcomeHandled = true;
+      this.enemyActing = false;
+      this.sound.play(this.combat.phase === 'victory' ? 'victory' : 'defeat');
+      this.openModal(() => this.hud.openTrainingSummary(this.trainingConfig), true);
+      return true;
+    }
     if (this.combat.phase === 'victory') {
       this.outcomeHandled = true;
       this.enemyActing = false;

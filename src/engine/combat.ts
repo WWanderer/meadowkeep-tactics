@@ -978,11 +978,31 @@ function applyTileHazardEndTurn(
   }
 }
 
-export function placeOrSwapHeroInPrep(state: CombatState, heroUnitId: string, targetPos: GridPos): boolean {
+export function placeOrSwapUnitInPrep(state: CombatState, unitId: string, targetPos: GridPos): boolean {
   if (state.phase !== 'prep') return false;
+  if (!inBounds(targetPos, state.width, state.height)) return false;
+
+  if (state.isTraining) {
+    if (state.tiles[targetPos.y]?.[targetPos.x] !== 'floor') return false;
+    const unit = state.units.find((u) => u.id === unitId && u.alive);
+    if (!unit) return false;
+    const occupant = getUnitAt(state, targetPos);
+    if (occupant && occupant.id !== unit.id) {
+      const oldPos = { ...unit.pos };
+      unit.pos = { ...targetPos };
+      occupant.pos = oldPos;
+      return true;
+    }
+    if (!occupant) {
+      unit.pos = { ...targetPos };
+      return true;
+    }
+    return false;
+  }
+
   const isPrep = state.prepTiles.some((p) => samePos(p, targetPos));
   if (!isPrep) return false;
-  const unit = state.units.find((u) => u.id === heroUnitId && u.team === 'player' && u.alive);
+  const unit = state.units.find((u) => u.id === unitId && u.team === 'player' && u.alive);
   if (!unit) return false;
 
   const occupant = getUnitAt(state, targetPos);
@@ -997,6 +1017,10 @@ export function placeOrSwapHeroInPrep(state: CombatState, heroUnitId: string, ta
     return true;
   }
   return false;
+}
+
+export function placeOrSwapHeroInPrep(state: CombatState, heroUnitId: string, targetPos: GridPos): boolean {
+  return placeOrSwapUnitInPrep(state, heroUnitId, targetPos);
 }
 
 export function startCombat(state: CombatState): CombatEvent[] {

@@ -202,7 +202,9 @@ export class PixiRenderer {
     const roomIdx = data.mode === 'combat' && data.combat ? data.combat.roomIndex : -1;
     const dungeonId = data.mode === 'combat' ? data.combat?.dungeonId : undefined;
     const theme = pickTheme(data.mode, roomIdx, dungeonId);
-    const mapId = data.mode === 'hub' ? (data.hubMap?.id ?? 'hub') : `c:${dungeonId ?? ''}:${data.combat?.archetype ?? ''}:${roomIdx}:${data.combat?.isBossRoom ? 1 : 0}`;
+    const mapId = data.mode === 'hub'
+      ? (data.hubMap?.id ?? 'hub')
+      : `c:${data.combat?.isTraining ? 'training' : ''}:${dungeonId ?? ''}:${data.combat?.archetype ?? ''}:${roomIdx}:${data.combat?.isBossRoom ? 1 : 0}`;
     const mapKey = `${mapId}:${gridW}x${gridH}:${this.iso.tileW}`;
 
     if (mapKey !== this.lastMapKey) {

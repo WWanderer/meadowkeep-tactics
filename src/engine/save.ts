@@ -1,7 +1,15 @@
 import { createAllHeroes } from '../data/classes.ts';
-import { createEmptyMaterials, rollItemInstance } from '../data/items.ts';
+import { createEmptyMaterials, MATERIAL_ORDER, rollItemInstance } from '../data/items.ts';
 import { createStarterQuests } from '../data/quests.ts';
-import { emptyCharacteristicAlloc, type SaveState } from '../types.ts';
+import { SPELLS } from '../data/spells.ts';
+import { emptyCharacteristicAlloc, type Hero, type SaveState } from '../types.ts';
+import {
+  getSpentCharacteristicPoints,
+  getSpentSpellPoints,
+  getTotalCharacteristicPoints,
+  getTotalSpellPointsForLevel,
+  MAX_HERO_LEVEL,
+} from './progression.ts';
 
 const SAVE_KEY = 'meadowkeep_tactics_save_v1';
 export const SAVE_VERSION = 5;
@@ -104,4 +112,45 @@ export function clearSave(storage?: Pick<Storage, 'removeItem'>): void {
   const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
   if (!store) return;
   store.removeItem(SAVE_KEY);
+}
+
+export function setAllHeroesLevel(save: SaveState, level: number): void {
+  const lv = Math.max(1, Math.min(MAX_HERO_LEVEL, Math.round(level)));
+  const heroes = new Set<Hero>([
+    ...(Array.isArray(save.roster) ? save.roster : []),
+    ...(Array.isArray(save.party) ? save.party : []),
+  ]);
+  for (const hero of heroes) {
+    hero.level = lv;
+    hero.xp = 0;
+    if (getSpentCharacteristicPoints(hero) > getTotalCharacteristicPoints(lv)) {
+      hero.charPointsAlloc = emptyCharacteristicAlloc();
+    }
+    const hasLockedRankedSpell = Object.entries(hero.spellRanks ?? {}).some(
+      ([sid, rank]) => rank > 1 && (SPELLS[sid]?.unlockLevel ?? 1) > lv,
+    );
+    if (getSpentSpellPoints(hero) > getTotalSpellPointsForLevel(lv) || hasLockedRankedSpell) {
+      hero.spellRanks = {};
+    }
+  }
+}
+
+export function grantAllMaterials(save: SaveState, amount = 99): void {
+  const add = Math.max(0, Math.floor(amount));
+  save.materials = { ...createEmptyMaterials(), ...save.materials };
+  for (const mat of MATERIAL_ORDER) {
+    save.materials[mat] = (save.materials[mat] ?? 0) + add;
+  }
+}
+
+export function resetAllMaterials(save: SaveState): void {
+  save.materials = createEmptyMaterials();
+}
+
+export function grantGold(save: SaveState, amount = 9999): void {
+  save.gold += Math.max(0, Math.floor(amount));
+}
+
+export function resetGold(save: SaveState): void {
+  save.gold = 0;
 }
