@@ -1,7 +1,7 @@
 # Graph Report - dofus-clone  (2026-12-29)
 
 ## Corpus Check
-- 60 files · ~120,306 words
+- 60 files · ~120,412 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 2 file(s) not represented in the graph (top: (none) 2)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `ec268343`
+- Built from commit: `3189f0ef`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -55,22 +55,22 @@
 4. `samePos()` - 35 edges
 5. `endTurn()` - 32 edges
 6. `rules` - 32 edges
-7. `applyForcedMove()` - 28 edges
-8. `previewSpellEffect()` - 28 edges
-9. `GridPos` - 28 edges
+7. `GridPos` - 28 edges
+8. `applyForcedMove()` - 28 edges
+9. `previewSpellEffect()` - 28 edges
 10. `beginActiveUnitTurn()` - 26 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `2. Party-Level & Difficulty Scaling` --references--> `DifficultyId`  [INFERRED]
-  docs/analysis/implemented/02-procedural-dungeons-and-encounters.md → src/types.ts
 - `Layering & Mirroring Rules` --references--> `SpriteTextureCache`  [INFERRED]
   docs/analysis/04-character-models-plan.md → src/render/pixiTheme.ts
 - `Option A — 2.5D Illustrated WebGL (`PixiJS v8`)` --references--> `RenderContextData`  [INFERRED]
   docs/analysis/implemented/01-visual-rendering-analysis.md → src/render/renderTypes.ts
+- `2. Party-Level & Difficulty Scaling` --references--> `DifficultyId`  [INFERRED]
+  docs/analysis/implemented/02-procedural-dungeons-and-encounters.md → src/types.ts
 - `Pacing & Camera Guardrails` --references--> `isConnected()`  [INFERRED]
   docs/analysis/implemented/02-procedural-dungeons-and-encounters.md → src/engine/mapGen.ts
-- `Code Touchpoints` --references--> `createTrainingGym()`  [INFERRED]
-  docs/analysis/06-training-gym.md → src/data/hubMaps.ts
+- `2. Grant Materials (`grantAllMaterials`)` --references--> `MaterialId`  [INFERRED]
+  docs/analysis/05-save-edit.md → src/types.ts
 
 ## Import Cycles
 - None detected.
