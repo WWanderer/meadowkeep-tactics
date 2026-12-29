@@ -1,0 +1,2 @@
+There should be a save edit function when in dev mode that allows to set the level of the heroes as well as give ample crafting materials.
+That would allow painless save version upgrades when developing the game while the save states are not guaranteed to be backwards compatible
