@@ -82,6 +82,17 @@ function isOccludedByObstacle(obs: ObstacleNode, target: GridPos): boolean {
   return dx >= 0 && dy >= 0 && dx <= maxReach && dy <= maxReach && Math.abs(dx - dy) <= spread;
 }
 
+function destroyDisplayTree(node: Container): void {
+  for (const child of node.removeChildren()) {
+    destroyDisplayTree(child);
+  }
+  if (node instanceof Graphics) {
+    node.destroy({ context: true });
+  } else {
+    node.destroy();
+  }
+}
+
 export class PixiRenderer {
   private canvas: HTMLCanvasElement;
   private app: Application | null = null;
@@ -119,6 +130,9 @@ export class PixiRenderer {
   private rigPool = new Map<string, HumanoidRig>();
   private hubRig: HumanoidRig | null = null;
   private staticTextures: Texture[] = [];
+  private frameGfxPool: Graphics[] = [];
+  private frameGfxUsed = 0;
+  private frameSprites: Sprite[] = [];
   private glowTex: Texture | null = null;
   private pillars: ObstacleNode[] = [];
   private cutawayWallGfx: Graphics | null = null;
@@ -257,8 +271,7 @@ export class PixiRenderer {
     this.entityHudGfx.clear();
     this.vfxGfx.clear();
     this.screenParticleGfx.clear();
-    this.entityLayer.removeChildren();
-    this.xrayLayer.removeChildren();
+    this.clearFrameObjects();
 
     this.updateWaterAndLights(data, localIso, theme);
     this.updateEmbers(data.time, theme);
@@ -298,6 +311,19 @@ export class PixiRenderer {
   }
 
   public destroy(): void {
+    this.clearFrameObjects();
+    for (const g of this.frameGfxPool) g.destroy({ context: true });
+    this.frameGfxPool = [];
+    for (const p of this.pillars) {
+      p.tallNode?.destroy();
+      p.flatNode.destroy();
+    }
+    this.pillars = [];
+    this.envLayer.removeChildren().forEach((c) => destroyDisplayTree(c));
+    this.groundLayer.removeChildren().forEach((c) => {
+      if (c !== this.floorDecalGfx && c !== this.waterGfx && c !== this.gridGfx) destroyDisplayTree(c);
+    });
+    this.lightLayer.removeChildren().forEach((c) => c.destroy());
     this.clearStaticTextures();
     this.spriteCache.destroy();
     for (const rig of this.rigPool.values()) rig.destroy({ children: true });
@@ -317,18 +343,46 @@ export class PixiRenderer {
     this.ready = false;
   }
 
+  private acquireFrameGfx(): Graphics {
+    if (this.frameGfxUsed >= this.frameGfxPool.length) {
+      this.frameGfxPool.push(new Graphics());
+    }
+    const g = this.frameGfxPool[this.frameGfxUsed++];
+    g.clear();
+    g.alpha = 1;
+    g.position.set(0, 0);
+    return g;
+  }
+
+  private trackFrameSprite(sp: Sprite): Sprite {
+    this.frameSprites.push(sp);
+    return sp;
+  }
+
+  private clearFrameObjects(): void {
+    this.entityLayer.removeChildren();
+    this.xrayLayer.removeChildren();
+    for (const sp of this.frameSprites) sp.destroy();
+    this.frameSprites.length = 0;
+    this.frameGfxUsed = 0;
+  }
+
   private clearStaticTextures(): void {
     for (const t of this.staticTextures) t.destroy(true);
     this.staticTextures = [];
   }
 
   private rebuildStaticScene(data: RenderContextData, tiles: TileType[][], iso: IsoConfig, theme: RendererTheme): void {
-    this.envLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
+    this.envLayer.removeChildren().forEach((c) => destroyDisplayTree(c));
     this.groundLayer.removeChildren().forEach((c) => {
-      if (c !== this.floorDecalGfx && c !== this.waterGfx && c !== this.gridGfx) c.destroy({ children: true });
+      if (c !== this.floorDecalGfx && c !== this.waterGfx && c !== this.gridGfx) destroyDisplayTree(c);
     });
     this.lightLayer.removeChildren().forEach((c) => c.destroy());
     this.clearStaticTextures();
+    for (const p of this.pillars) {
+      p.tallNode?.destroy();
+      p.flatNode.destroy();
+    }
     this.pillars = [];
     this.cutawayWallGfx = null;
     this.lightPositions = [];
@@ -678,7 +732,7 @@ export class PixiRenderer {
       for (const lm of map.landmarks) {
         if (lm.kind === 'forge_exterior') {
           const isDoorHovered = hoveredInteractable === lm.interactableId;
-          const g = new Graphics();
+          const g = this.acquireFrameGfx();
           drawForgeExterior(g, iso, isDoorHovered, data.time);
           sortable.push({ depth: -10, node: g });
           if (isDoorHovered) {
@@ -689,14 +743,14 @@ export class PixiRenderer {
           const isStallHovered =
             hoveredInteractable === lm.interactableId ||
             Boolean(data.hoverCell && map.npcs.some((n) => n.role === 'merchant' && samePos(n.pos, data.hoverCell!)));
-          const backG = new Graphics();
+          const backG = this.acquireFrameGfx();
           drawMarketStallBack(backG, iso);
           sortable.push({ depth: 11 + 1 + 0.02, node: backG });
-          const frontG = new Graphics();
+          const frontG = this.acquireFrameGfx();
           drawMarketStallFront(frontG, iso, isStallHovered);
           sortable.push({ depth: 11.5, node: frontG });
         } else if (lm.kind === 'forge_smelter') {
-          const g = new Graphics();
+          const g = this.acquireFrameGfx();
           drawForgeSmelter(g, iso, data.time);
           sortable.push({ depth: -10, node: g });
           const props: Array<{ kind: ForgePropKind; pos: { x: number; y: number } }> = [
@@ -707,7 +761,7 @@ export class PixiRenderer {
             { kind: 'quench_barrel', pos: { x: 0, y: 6 } },
           ];
           for (const pr of props) {
-            const pg = new Graphics();
+            const pg = this.acquireFrameGfx();
             drawForgePerimeterProp(pg, pr.kind, pr.pos, iso, data.time);
             sortable.push({ depth: pr.pos.x + pr.pos.y, node: pg });
           }
@@ -718,7 +772,7 @@ export class PixiRenderer {
     if (map.portal) {
       const sc = gridToScreen(map.portal.pos, iso);
       const bob = Math.sin(data.time * 3) * 3;
-      const g = new Graphics();
+      const g = this.acquireFrameGfx();
       g.ellipse(sc.x, sc.y - 20 + bob, 14, 20).fill({ color: 0xc084fc, alpha: 0.72 }).stroke({ color: 0xffffff, alpha: 0.8, width: 2 });
       sortable.push({ depth: map.portal.pos.x + map.portal.pos.y - 0.05, node: g });
       this.labels.addPill(this.iso.originX + sc.x, this.iso.originY + sc.y - 52, map.portal.label, '#4a235a', '#f4ecf7');
@@ -729,7 +783,7 @@ export class PixiRenderer {
       const sc = gridToScreen(npc.pos, iso);
       const isAnvilHovered = npc.role === 'anvil' && Boolean(data.hoverCell && samePos(npc.pos, data.hoverCell));
       if (npc.role === 'anvil') {
-        const g = new Graphics();
+        const g = this.acquireFrameGfx();
         drawForgeAnvil(g, npc.pos, iso, isAnvilHovered);
         sortable.push({ depth: npc.pos.x + npc.pos.y + 0.05, node: g });
         if (isAnvilHovered) {
@@ -737,7 +791,7 @@ export class PixiRenderer {
         }
         continue;
       }
-      const sp = new Sprite(this.spriteCache.getNpcTexture(npc, false));
+      const sp = this.trackFrameSprite(new Sprite(this.spriteCache.getNpcTexture(npc, false)));
       sp.anchor.set(0.5, 0.84);
       const bobOffset = Math.sin(data.time * 2.5 + npc.pos.x) * 1.5;
       sp.position.set(sc.x, sc.y + bobOffset);
@@ -761,7 +815,7 @@ export class PixiRenderer {
       this.hubRig.scale.set(unitScale * 0.78);
       sortable.push({ depth: pPos.x + pPos.y + 0.06, node: this.hubRig });
     } else {
-      const pSp = new Sprite(this.spriteCache.getHeroTexture('berserker', '#dc2626', '#fecaca', pAnim.facing));
+      const pSp = this.trackFrameSprite(new Sprite(this.spriteCache.getHeroTexture('berserker', '#dc2626', '#fecaca', pAnim.facing)));
       pSp.anchor.set(0.5, 0.84);
       pSp.position.set(pSc.x, pSc.y + (pAnim.moving ? -Math.abs(Math.sin(pAnim.walkPhase * 2)) * 3 : Math.sin(data.time * 3) * 1.5));
       pSp.scale.set(unitScale);
@@ -832,7 +886,7 @@ export class PixiRenderer {
       const uy = sc.y + anim.lungeY + anim.recoilY + bob;
       const drawScale = !this.creatureMode && u.isSummon ? unitScale * 0.78 : unitScale;
 
-      const sp = new Sprite(tex);
+      const sp = this.trackFrameSprite(new Sprite(tex));
       sp.anchor.set(0.5, 0.84);
       sp.position.set(ux, uy);
       sp.scale.set(drawScale);
@@ -842,7 +896,7 @@ export class PixiRenderer {
       drawUnitHudAndStatuses(this.entityHudGfx, u, ux, uy, iso, this.creatureMode);
 
       if (!this.tacticalMode && this.pillars.some((pill) => isOccludedByObstacle(pill, u.pos))) {
-        const ghost = new Sprite(tex);
+        const ghost = this.trackFrameSprite(new Sprite(tex));
         ghost.anchor.set(0.5, 0.84);
         ghost.position.set(ux, uy);
         ghost.scale.set(drawScale);
@@ -876,7 +930,7 @@ export class PixiRenderer {
         sortable.push({ depth: dy.pos.x + dy.pos.y + 0.02, node: rig });
         continue;
       }
-      const sp = new Sprite(this.spriteCache.getUnitTexture(dy.unit, dy.facing, dy.progress < 0.25, this.creatureMode));
+      const sp = this.trackFrameSprite(new Sprite(this.spriteCache.getUnitTexture(dy.unit, dy.facing, dy.progress < 0.25, this.creatureMode)));
       sp.anchor.set(0.5, 0.84);
       sp.position.set(sc.x, sc.y);
       sp.scale.set(unitScale * (1 - dy.progress * 0.2));
