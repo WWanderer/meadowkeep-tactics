@@ -1,8 +1,11 @@
 import { createAllHeroes } from '../data/classes.ts';
+import { HUB_MAPS } from '../data/hubMaps.ts';
 import { createEmptyMaterials, MATERIAL_ORDER, rollItemInstance } from '../data/items.ts';
 import { createStarterQuests } from '../data/quests.ts';
 import { SPELLS } from '../data/spells.ts';
-import { emptyCharacteristicAlloc, type Hero, type SaveState } from '../types.ts';
+import { emptyCharacteristicAlloc, type Hero, type HubMapId, type SaveState } from '../types.ts';
+import { isWalkableTile } from './grid.ts';
+import { inBounds, samePos } from './iso.ts';
 import {
   getSpentCharacteristicPoints,
   getSpentSpellPoints,
@@ -88,9 +91,24 @@ export function loadSave(storage?: Pick<Storage, 'getItem'>): SaveState {
     }
     const party = activePartyIds.map((id) => rosterById.get(id)!).filter(Boolean);
 
+    const currentHubMap: HubMapId =
+      parsed.currentHubMap && parsed.currentHubMap in HUB_MAPS
+        ? parsed.currentHubMap
+        : 'town_square';
+    const map = HUB_MAPS[currentHubMap];
+    const rawPos = parsed.hubPos;
+    const validPos =
+      rawPos &&
+      inBounds(rawPos, map.width, map.height) &&
+      isWalkableTile(map.tiles[rawPos.y]?.[rawPos.x] ?? 'wall') &&
+      !map.npcs.some((n) => samePos(n.pos, rawPos));
+    const hubPos = validPos ? { ...rawPos } : { ...map.spawnPos };
+
     return {
       ...parsed,
       version: SAVE_VERSION,
+      currentHubMap,
+      hubPos,
       roster,
       activePartyIds,
       party,

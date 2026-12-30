@@ -1,6 +1,6 @@
 import { Texture } from 'pixi.js';
 import { facingToView } from '../engine/iso.ts';
-import type { CombatUnit, DungeonId, HubNpc, IsoFacing } from '../types.ts';
+import type { CombatUnit, DungeonId, HubMapId, HubNpc, IsoFacing, TileSurfaceId } from '../types.ts';
 import {
   createDefaultAnim,
   drawArticulatedEnemy,
@@ -11,6 +11,14 @@ import {
 } from './sprites.ts';
 
 export type EnvStyle = 'meadow' | 'forest' | 'bog' | 'ruins' | 'citadel';
+
+export interface SurfacePalette {
+  baseEven: string;
+  baseOdd: string;
+  shadow: string;
+  highlight: string;
+  detail: string;
+}
 
 export interface RendererTheme {
   id: string;
@@ -45,6 +53,7 @@ export interface RendererTheme {
   portalGlow: number;
   glyphGlow: number;
   emberColor: number;
+  surfaces?: Partial<Record<TileSurfaceId, SurfacePalette>>;
 }
 
 const HUB_THEME: RendererTheme = {
@@ -78,7 +87,120 @@ const HUB_THEME: RendererTheme = {
   portalGlow: 0xc084fc,
   glyphGlow: 0x38bdf8,
   emberColor: 0xfef08a,
+  surfaces: {
+    grass: {
+      baseEven: '#63875b',
+      baseOdd: '#597b52',
+      shadow: '#3f5e3b',
+      highlight: '#7ea36e',
+      detail: '#e8eed8',
+    },
+    gravel: {
+      baseEven: '#b5a27d',
+      baseOdd: '#a6936f',
+      shadow: '#7d6c4e',
+      highlight: '#cfc09e',
+      detail: '#8d7b5d',
+    },
+  },
 };
+
+const FORGE_INTERIOR_THEME: RendererTheme = {
+  id: 'forge_interior',
+  envStyle: 'citadel',
+  bg: '#000000',
+  bgHex: 0x000000,
+  outerGround: 0x000000,
+  outerPatchA: 0x000000,
+  outerPatchB: 0x000000,
+  foliageDark: 0x3b261d,
+  foliageMid: 0x5c3728,
+  foliageLight: 0x9a4a2a,
+  propAccent: 0xff922b,
+  floorBase: '#594d45',
+  floorAlt: '#4e433c',
+  pathBase: '#6b5a4e',
+  pathAlt: '#5e4f44',
+  exitBase: '#c99c38',
+  portalBase: '#7c4d9e',
+  wallTop: '#78685c',
+  wallSide: '#574a41',
+  wallSideDark: '#362d27',
+  mudBase: '#45382e',
+  mudSpeck: '#5e4d40',
+  waterDeep: '#245878',
+  waterShallow: '#3885ab',
+  waterFoam: '#b0e0f5',
+  keyLight: 0xffedd5,
+  torchColor: 0xff8c2b,
+  portalGlow: 0xc084fc,
+  glyphGlow: 0xfb923c,
+  emberColor: 0xffbe55,
+  surfaces: {
+    forge_stone: {
+      baseEven: '#544a44',
+      baseOdd: '#49403b',
+      shadow: '#2b2420',
+      highlight: '#706259',
+      detail: '#241e1a',
+    },
+    cobble: {
+      baseEven: '#78624c',
+      baseOdd: '#6b5642',
+      shadow: '#423326',
+      highlight: '#967c61',
+      detail: '#382b20',
+    },
+    dirt: {
+      baseEven: '#4a3d33',
+      baseOdd: '#40342b',
+      shadow: '#2b221c',
+      highlight: '#635245',
+      detail: '#362b23',
+    },
+  },
+};
+
+export function getSurfacePalette(theme: RendererTheme, surface: TileSurfaceId): SurfacePalette {
+  const override = theme.surfaces?.[surface];
+  if (override) return override;
+  switch (surface) {
+    case 'grass':
+      return {
+        baseEven: theme.floorBase,
+        baseOdd: theme.floorAlt,
+        shadow: `#${theme.foliageDark.toString(16).padStart(6, '0')}`,
+        highlight: `#${theme.foliageLight.toString(16).padStart(6, '0')}`,
+        detail: '#e8eed8',
+      };
+    case 'gravel':
+      return {
+        baseEven: theme.pathBase,
+        baseOdd: theme.pathAlt,
+        shadow: theme.mudBase,
+        highlight: '#d6c8ad',
+        detail: theme.mudSpeck,
+      };
+    case 'dirt':
+      return {
+        baseEven: theme.mudBase,
+        baseOdd: theme.wallSideDark,
+        shadow: '#261e18',
+        highlight: theme.mudSpeck,
+        detail: '#1f1914',
+      };
+    case 'forge_stone':
+    case 'cobble':
+    default:
+      return {
+        baseEven: theme.floorBase,
+        baseOdd: theme.floorAlt,
+        shadow: theme.wallSideDark,
+        highlight: theme.wallTop,
+        detail: theme.wallSide,
+      };
+  }
+}
 
 const WOOLING_THEME: RendererTheme = {
   id: 'wooling_hollow',
@@ -336,8 +458,16 @@ const BLIGHTED_SANCTUM_THEME: RendererTheme = {
   emberColor: 0xfecdd3,
 };
 
-export function pickTheme(mode: 'hub' | 'combat', roomIndex: number, dungeonId?: DungeonId): RendererTheme {
-  if (mode === 'hub') return HUB_THEME;
+export function pickTheme(
+  mode: 'hub' | 'combat',
+  roomIndex: number,
+  dungeonId?: DungeonId,
+  hubMapId?: HubMapId,
+): RendererTheme {
+  if (mode === 'hub') {
+    if (hubMapId === 'forge') return FORGE_INTERIOR_THEME;
+    return HUB_THEME;
+  }
   if (dungeonId === 'bramble_bog') return BOG_THEME;
   if (dungeonId === 'ashen_foundry') return ASHEN_FOUNDRY_THEME;
   if (dungeonId === 'sunken_ossuary') return SUNKEN_OSSUARY_THEME;
@@ -617,8 +747,8 @@ export class SpriteTextureCache {
     return tex;
   }
 
-  public getNpcTexture(npc: HubNpc): Texture {
-    const key = `n:${npc.id}:${npc.role}:${npc.color}`;
+  public getNpcTexture(npc: HubNpc, hovered = false): Texture {
+    const key = `n:${npc.id}:${npc.role}:${npc.color}:${hovered ? 1 : 0}`;
     const existing = this.cache.get(key);
     if (existing) return existing;
 
@@ -629,7 +759,7 @@ export class SpriteTextureCache {
     canvas.height = h;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      drawDetailedNpc(ctx, w / 2, h * 0.84, 1.5, npc, 0.5);
+      drawDetailedNpc(ctx, w / 2, h * 0.84, 1.5, npc, 0.5, hovered);
     }
     const tex = Texture.from(canvas);
     this.cache.set(key, tex);

@@ -57,6 +57,7 @@ export interface RenderContextData {
   hubPlayerPos?: GridPos;
   hubPlayerVisual?: GridPos;
   hubPlayerAnim?: UnitAnimState;
+  hoveredInteractableId?: string | null;
   quests?: Quest[];
   // Combat
   combat?: CombatState;

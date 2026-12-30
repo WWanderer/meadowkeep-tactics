@@ -74,6 +74,7 @@ import {
   setAllHeroesLevel,
 } from './engine/save.ts';
 import { PixiRenderer } from './render/pixiRenderer.ts';
+import { getForgeDoorScreenBounds } from './render/pixiLandmarks.ts';
 import type {
   DyingUnitVisual,
   FloatingText,
@@ -116,6 +117,8 @@ class GameApp {
   private hubWalkPath: GridPos[] = [];
   private hubWalkTimer = 0;
   private pendingNpcId: string | null = null;
+  private pendingInteractableId: string | null = null;
+  private hoveredInteractableId: string | null = null;
   private pendingPortal = false;
 
   // Run & Combat state
@@ -517,6 +520,27 @@ class GameApp {
       const grid = this.mode === 'hub' ? HUB_MAPS[this.save.currentHubMap] : this.combat;
       this.hoverCell = grid && inBounds(cell, grid.width, grid.height) ? cell : null;
 
+      if (this.mode === 'hub') {
+        const map = HUB_MAPS[this.save.currentHubMap];
+        const anvil = map.npcs.find((n) => n.role === 'anvil');
+        if (anvil) {
+          const ac = gridToScreen(anvil.pos, this.renderer.iso);
+          const s = this.renderer.iso.tileW / 56;
+          if (Math.abs(sx - ac.x) <= 22 * s && sy >= ac.y - 36 * s && sy <= ac.y + 8 * s) {
+            this.hoverCell = { ...anvil.pos };
+          }
+        }
+        const hit = this.resolveHubInteractable(map, this.hoverCell, sx, sy);
+        this.hoveredInteractableId = hit?.id ?? null;
+        const overNpc = Boolean(this.hoverCell && map.npcs.some((n) => samePos(n.pos, this.hoverCell!)));
+        const overExit = Boolean(this.hoverCell && map.exits.some((ex) => samePos(ex.pos, this.hoverCell!)));
+        const overPortal = Boolean(this.hoverCell && map.portal && samePos(map.portal.pos, this.hoverCell));
+        this.canvas.style.cursor = hit || overNpc || overExit || overPortal ? 'pointer' : 'default';
+      } else {
+        this.hoveredInteractableId = null;
+        this.canvas.style.cursor = 'default';
+      }
+
       if (this.mode === 'combat' && this.combat && this.hoverCell) {
         const u = getUnitAt(this.combat, this.hoverCell);
         this.hoveredBoardUnitId = u?.id ?? null;
@@ -531,7 +555,9 @@ class GameApp {
 
     this.canvas.addEventListener('mouseleave', () => {
       this.hoverCell = null;
+      this.hoveredInteractableId = null;
       this.hoveredBoardUnitId = null;
+      this.canvas.style.cursor = 'default';
       this.hud.setHoveredTimelineBadge(null);
       this.hud.setInspectUnit(null);
     });
@@ -539,9 +565,11 @@ class GameApp {
     this.canvas.addEventListener('click', (e) => {
       if (this.modalOpen || this.enemyActing) return;
       const rect = this.canvas.getBoundingClientRect();
-      const cell = screenToGrid(e.clientX - rect.left, e.clientY - rect.top, this.renderer.iso);
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const cell = screenToGrid(sx, sy, this.renderer.iso);
       if (this.mode === 'hub') {
-        this.handleHubClick(cell);
+        this.handleHubClick(cell, sx, sy);
       } else {
         this.handleCombatClick(cell);
       }
@@ -657,38 +685,126 @@ class GameApp {
     }
   }
 
-  private handleHubClick(cell: GridPos): void {
-    const map = HUB_MAPS[this.save.currentHubMap];
-    if (!inBounds(cell, map.width, map.height)) return;
+  private resolveHubInteractable(
+    map: (typeof HUB_MAPS)[keyof typeof HUB_MAPS],
+    cell: GridPos | null,
+    sx: number,
+    sy: number,
+  ) {
+    if (!map.interactables?.length) return null;
+    if (cell) {
+      const byCell = map.interactables.find((it) => it.triggerCells.some((tc) => samePos(tc, cell)));
+      if (byCell) return byCell;
+    }
+    if (map.id === 'town_square') {
+      const door = map.interactables.find((it) => it.id === 'forge_door');
+      if (door) {
+        const b = getForgeDoorScreenBounds(this.renderer.iso);
+        if (sx >= b.x && sx <= b.x + b.w && sy >= b.y && sy <= b.y + b.h) {
+          return door;
+        }
+      }
+    }
+    return null;
+  }
 
-    this.pendingNpcId = null;
-    this.pendingPortal = false;
-
-    const npc = map.npcs.find((n) => samePos(n.pos, cell));
-    if (npc) {
-      const blocked = new Set(map.npcs.filter((n) => n.id !== npc.id).map((n) => posKey(n.pos)));
-      // Walk adjacent or open directly if already close
-      if (Math.abs(this.save.hubPos.x - npc.pos.x) + Math.abs(this.save.hubPos.y - npc.pos.y) <= 2) {
+  private triggerHubInteractable(
+    map: (typeof HUB_MAPS)[keyof typeof HUB_MAPS],
+    interactable: NonNullable<ReturnType<GameApp['resolveHubInteractable']>>,
+  ): void {
+    if (interactable.arriveFacing) this.hubPlayerAnim.facing = interactable.arriveFacing;
+    if (interactable.kind === 'door' && interactable.targetMap && interactable.targetSpawn) {
+      this.hubWalkPath = [];
+      this.pendingNpcId = null;
+      this.pendingInteractableId = null;
+      this.pendingPortal = false;
+      this.hoveredInteractableId = null;
+      this.save.currentHubMap = interactable.targetMap;
+      this.save.hubPos = { ...interactable.targetSpawn };
+      this.hubVisualPos = { ...interactable.targetSpawn };
+      this.hoverCell = null;
+      this.particles = [];
+      this.renderer.panX = 0;
+      this.renderer.panY = 0;
+      persistSave(this.save);
+      this.sound.play('turn');
+      this.refreshHud();
+      return;
+    }
+    if (interactable.kind === 'npc_proxy' && interactable.npcId) {
+      const npc = map.npcs.find((n) => n.id === interactable.npcId);
+      if (npc) {
         this.sound.play('click');
         this.openModal(() => this.hud.openNpcModal(npc, this.save));
+      }
+    }
+  }
+
+  private handleHubClick(cell: GridPos, sx: number, sy: number): void {
+    const map = HUB_MAPS[this.save.currentHubMap];
+    let targetCell = cell;
+    const anvil = map.npcs.find((n) => n.role === 'anvil');
+    if (anvil) {
+      const ac = gridToScreen(anvil.pos, this.renderer.iso);
+      const s = this.renderer.iso.tileW / 56;
+      if (Math.abs(sx - ac.x) <= 22 * s && sy >= ac.y - 36 * s && sy <= ac.y + 8 * s) {
+        targetCell = { ...anvil.pos };
+      }
+    }
+    const inMap = inBounds(targetCell, map.width, map.height);
+
+    this.pendingNpcId = null;
+    this.pendingInteractableId = null;
+    this.pendingPortal = false;
+
+    const interactable = this.resolveHubInteractable(map, inMap ? targetCell : null, sx, sy);
+    if (interactable) {
+      if (interactable.approachCells.some((ac) => samePos(this.save.hubPos, ac))) {
+        this.triggerHubInteractable(map, interactable);
         return;
       }
-      const adjCandidates: GridPos[] = [
+      const blocked = new Set(map.npcs.map((n) => posKey(n.pos)));
+      let bestPath: GridPos[] = [];
+      for (const a of interactable.approachCells) {
+        const p = findPath(this.save.hubPos, a, map.tiles, blocked);
+        if (p.length > 0 && (bestPath.length === 0 || p.length < bestPath.length)) bestPath = p;
+      }
+      if (bestPath.length > 0) {
+        this.hubWalkPath = bestPath;
+        this.pendingInteractableId = interactable.id;
+        this.sound.play('step');
+      }
+      return;
+    }
+
+    if (!inMap) return;
+
+    const npc = map.npcs.find((n) => samePos(n.pos, targetCell));
+    if (npc) {
+      const approachCandidates: GridPos[] = npc.interactCells ?? [
         { x: npc.pos.x + 1, y: npc.pos.y },
         { x: npc.pos.x - 1, y: npc.pos.y },
         { x: npc.pos.x, y: npc.pos.y + 1 },
         { x: npc.pos.x, y: npc.pos.y - 1 },
       ];
+      const alreadyClose = npc.interactCells
+        ? npc.interactCells.some((ac) => samePos(this.save.hubPos, ac))
+        : Math.abs(this.save.hubPos.x - npc.pos.x) + Math.abs(this.save.hubPos.y - npc.pos.y) <= 2;
+      if (alreadyClose) {
+        this.sound.play('click');
+        this.openModal(() => this.hud.openNpcModal(npc, this.save));
+        return;
+      }
+      const blocked = new Set(map.npcs.filter((n) => n.id !== npc.id).map((n) => posKey(n.pos)));
       let bestPath: GridPos[] = [];
-      for (const a of adjCandidates) {
+      for (const a of approachCandidates) {
         const p = findPath(this.save.hubPos, a, map.tiles, blocked);
         if (p.length > 0 && (bestPath.length === 0 || p.length < bestPath.length)) bestPath = p;
       }
       if (bestPath.length > 0) {
         this.hubWalkPath = bestPath;
         this.pendingNpcId = npc.id;
-      } else {
-        this.openModal(() => this.hud.openNpcModal(npc, this.save));
+        this.sound.play('step');
       }
       return;
     }
@@ -1623,11 +1739,14 @@ class GameApp {
         if (exit) {
           this.hubWalkPath = [];
           this.pendingNpcId = null;
+          this.pendingInteractableId = null;
           this.pendingPortal = false;
+          this.hoveredInteractableId = null;
           this.save.currentHubMap = exit.targetMap;
           this.save.hubPos = { ...exit.targetSpawn };
           this.hubVisualPos = { ...exit.targetSpawn };
           this.hoverCell = null;
+          this.particles = [];
           this.renderer.panX = 0;
           this.renderer.panY = 0;
           persistSave(this.save);
@@ -1638,7 +1757,11 @@ class GameApp {
 
         if (this.hubWalkPath.length === 0) {
           persistSave(this.save);
-          if (this.pendingNpcId) {
+          if (this.pendingInteractableId) {
+            const it = map.interactables?.find((x) => x.id === this.pendingInteractableId);
+            this.pendingInteractableId = null;
+            if (it) this.triggerHubInteractable(map, it);
+          } else if (this.pendingNpcId) {
             const npc = map.npcs.find((n) => n.id === this.pendingNpcId);
             this.pendingNpcId = null;
             if (npc) this.openModal(() => this.hud.openNpcModal(npc, this.save));
@@ -1699,9 +1822,10 @@ class GameApp {
     }
     this.dyingUnits = this.dyingUnits.filter((dy) => dy.progress < 1);
 
-    // Ambient floating pollen / wisps / embers
+    // Ambient floating pollen / wisps / embers (skip wide screen particles on indoor void maps)
+    const isVoidHub = this.mode === 'hub' && HUB_MAPS[this.save.currentHubMap].backdropMode === 'void';
     this.ambientTimer += dt;
-    if (this.ambientTimer >= 0.35 && this.particles.length < 48) {
+    if (!isVoidHub && this.ambientTimer >= 0.35 && this.particles.length < 48) {
       this.ambientTimer = 0;
       const roomIdx = this.mode === 'combat' && this.combat ? this.combat.roomIndex : -1;
       const col = roomIdx === 4 ? '#f39c12' : roomIdx === 3 ? '#d2b4de' : '#fff9c4';
@@ -1789,6 +1913,7 @@ class GameApp {
         hubPlayerPos: this.save.hubPos,
         hubPlayerVisual: this.hubVisualPos,
         hubPlayerAnim: this.hubPlayerAnim,
+        hoveredInteractableId: this.hoveredInteractableId,
         quests: this.save.quests,
         unitVisualPos: this.unitVisualPos,
         unitAnims: this.unitAnims,

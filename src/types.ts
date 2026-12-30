@@ -907,7 +907,41 @@ export interface Quest {
   turnedIn: boolean;
 }
 
-export type HubMapId = 'town_square' | 'dungeon_gate' | 'training_gym';
+export type HubMapId = 'town_square' | 'forge' | 'dungeon_gate' | 'training_gym';
+
+export type TileSurfaceId = 'grass' | 'gravel' | 'cobble' | 'forge_stone' | 'dirt';
+export type ObstacleVisualKind =
+  | 'pillar'
+  | 'tree_round'
+  | 'tree_tall'
+  | 'rock_cluster'
+  | 'hidden';
+
+export interface HubInteractable {
+  id: string;
+  kind: 'door' | 'npc_proxy';
+  label: string;
+  /** Grid cells that trigger hover highlight & click (e.g. door wall cells or stall counter cells). */
+  triggerCells: GridPos[];
+  /** Candidate walkable tiles the player walks to when interacting. */
+  approachCells: GridPos[];
+  /** Facing applied when player arrives. */
+  arriveFacing?: IsoFacing;
+  /** For kind === 'door': target map transition on arrival. */
+  targetMap?: HubMapId;
+  targetSpawn?: GridPos;
+  /** For kind === 'npc_proxy': opens this NPC's modal on arrival (e.g. Barnaby behind his stall). */
+  npcId?: string;
+}
+
+export interface HubLandmark {
+  id: string;
+  kind: 'forge_exterior' | 'market_stall' | 'forge_cutaway_walls' | 'forge_smelter';
+  /** Anchor grid position used for screen positioning and depth sorting. */
+  anchor: GridPos;
+  depthOffset?: number;
+  interactableId?: string;
+}
 
 export interface TrainingConfig {
   bagCount: 1 | 2 | 3 | 4;
@@ -923,6 +957,9 @@ export interface HubNpc {
   color: string;
   accentColor: string;
   greeting: string;
+  facing?: IsoFacing;
+  interactCells?: GridPos[];
+  hideBuiltInStall?: boolean;
 }
 
 export interface HubMap {
@@ -935,6 +972,12 @@ export interface HubMap {
   spawnPos: GridPos;
   exits: { pos: GridPos; targetMap: HubMapId; targetSpawn: GridPos; label: string }[];
   portal?: { pos: GridPos; label: string };
+  backdropMode?: 'blended' | 'void';
+  defaultSurface?: TileSurfaceId;
+  surfaceMap?: TileSurfaceId[][];
+  obstacleVariants?: Record<string, ObstacleVisualKind>;
+  interactables?: HubInteractable[];
+  landmarks?: HubLandmark[];
 }
 
 export interface SaveState {

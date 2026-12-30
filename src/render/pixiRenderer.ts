@@ -2,8 +2,26 @@
 import { Application, BlurFilter, Container, Graphics, Sprite, Texture } from 'pixi.js';
 import { getPathMoveCost } from '../engine/grid.ts';
 import { gridToScreen, samePos, type IsoConfig } from '../engine/iso.ts';
-import type { CombatState, GridPos, HubMap, TileType } from '../types.ts';
+import type { CombatState, GridPos, HubMap, ObstacleVisualKind, TileSurfaceId, TileType } from '../types.ts';
 import { buildSurroundingEnvironment } from './pixiEnvironment.ts';
+import {
+  drawForgeAnvil,
+  drawForgeExterior,
+  drawForgeFloorGrate,
+  drawForgeInteriorWalls,
+  drawForgePerimeterProp,
+  drawForgeSmelter,
+  drawMarketStallBack,
+  drawMarketStallFront,
+  type ForgePropKind,
+} from './pixiLandmarks.ts';
+import {
+  createObstacleCanvas,
+  createSurfaceTileCanvas,
+  drawSurfaceTransitionDecals,
+  tileVariantAt,
+  type TileVariant,
+} from './pixiTilesets.ts';
 import {
   drawGroundZones,
   drawPushArrows,
@@ -28,9 +46,11 @@ import { HumanoidRig } from './humanoidRig.ts';
 import { destroyAllRigSkins, getRigSkin } from './rigSkins.ts';
 import { createDefaultAnim } from './sprites.ts';
 
-interface PillarNode {
+interface ObstacleNode {
   pos: GridPos;
-  tallNode: Sprite;
+  variant: ObstacleVisualKind;
+  isTall: boolean;
+  tallNode: Sprite | null;
   flatNode: Sprite;
 }
 
@@ -52,10 +72,14 @@ function diamond(cx: number, cy: number, hw: number, hh: number): number[] {
   return [cx, cy - hh, cx + hw, cy, cx, cy + hh, cx - hw, cy];
 }
 
-function isOccludedByPillar(pillar: GridPos, target: GridPos): boolean {
-  const dx = pillar.x - Math.round(target.x);
-  const dy = pillar.y - Math.round(target.y);
-  return dx >= 0 && dy >= 0 && (dx > 0 || dy > 0) && dx <= 2 && dy <= 2 && Math.abs(dx - dy) <= 1;
+function isOccludedByObstacle(obs: ObstacleNode, target: GridPos): boolean {
+  if (!obs.isTall) return false;
+  const dx = obs.pos.x - Math.round(target.x);
+  const dy = obs.pos.y - Math.round(target.y);
+  if (dx === 0 && dy === 0) return true;
+  const maxReach = obs.variant === 'tree_round' ? 3 : 2;
+  const spread = obs.variant === 'tree_round' ? 2 : 1;
+  return dx >= 0 && dy >= 0 && dx <= maxReach && dy <= maxReach && Math.abs(dx - dy) <= spread;
 }
 
 export class PixiRenderer {
@@ -74,6 +98,7 @@ export class PixiRenderer {
   private world = new Container();
   private envLayer = new Container();
   private groundLayer = new Container();
+  private floorDecalGfx = new Graphics();
   private waterGfx = new Graphics();
   private gridGfx = new Graphics();
   private zoneLayer = new Container();
@@ -95,12 +120,14 @@ export class PixiRenderer {
   private hubRig: HumanoidRig | null = null;
   private staticTextures: Texture[] = [];
   private glowTex: Texture | null = null;
-  private pillars: PillarNode[] = [];
+  private pillars: ObstacleNode[] = [];
+  private cutawayWallGfx: Graphics | null = null;
   private lightPositions: Array<{ pos: GridPos; color: number; scale: number; isPortal?: boolean }> = [];
   private lightSprites: Sprite[] = [];
   private spellLightSprite: Sprite | null = null;
   private embers: AmbientEmber[] = [];
   private lastMapKey = '';
+  private currentBackdropMode: 'blended' | 'void' = 'blended';
   private currentTheme: RendererTheme = pickTheme('hub', -1);
 
   constructor(canvas: HTMLCanvasElement) {
@@ -180,7 +207,8 @@ export class PixiRenderer {
     const availW = Math.max(320, this.width - 120);
     const availH = Math.max(240, this.height - 260);
     const span = (gridW + gridH) / 2;
-    const baseTileW = Math.max(24, Math.min(64, Math.floor(Math.min(availW / span, (availH / span) * 2))));
+    const maxBase = span <= 9 ? 76 : 64;
+    const baseTileW = Math.max(24, Math.min(maxBase, Math.floor(Math.min(availW / span, (availH / span) * 2))));
     const tileW = Math.round(baseTileW * this.zoom);
     const tileH = Math.round(tileW / 2);
     const totalH = (gridW + gridH) * (tileH / 2);
@@ -205,7 +233,8 @@ export class PixiRenderer {
 
     const roomIdx = data.mode === 'combat' && data.combat ? data.combat.roomIndex : -1;
     const dungeonId = data.mode === 'combat' ? data.combat?.dungeonId : undefined;
-    const theme = pickTheme(data.mode, roomIdx, dungeonId);
+    const hubMapId = data.mode === 'hub' ? data.hubMap?.id : undefined;
+    const theme = pickTheme(data.mode, roomIdx, dungeonId, hubMapId);
     const mapId = data.mode === 'hub'
       ? (data.hubMap?.id ?? 'hub')
       : `c:${data.combat?.isTraining ? 'training' : ''}:${dungeonId ?? ''}:${data.combat?.archetype ?? ''}:${roomIdx}:${data.combat?.isBossRoom ? 1 : 0}`;
@@ -222,7 +251,8 @@ export class PixiRenderer {
     }
 
     this.labels.beginFrame();
-    this.envLayer.alpha = this.tacticalMode ? 0.55 : 1.0;
+    this.envLayer.alpha = this.tacticalMode ? 0.45 : 1.0;
+    this.floorDecalGfx.visible = !this.tacticalMode;
     this.zoneGfx.clear();
     this.entityHudGfx.clear();
     this.vfxGfx.clear();
@@ -295,11 +325,12 @@ export class PixiRenderer {
   private rebuildStaticScene(data: RenderContextData, tiles: TileType[][], iso: IsoConfig, theme: RendererTheme): void {
     this.envLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
     this.groundLayer.removeChildren().forEach((c) => {
-      if (c !== this.waterGfx && c !== this.gridGfx) c.destroy({ children: true });
+      if (c !== this.floorDecalGfx && c !== this.waterGfx && c !== this.gridGfx) c.destroy({ children: true });
     });
     this.lightLayer.removeChildren().forEach((c) => c.destroy());
     this.clearStaticTextures();
     this.pillars = [];
+    this.cutawayWallGfx = null;
     this.lightPositions = [];
     this.lightSprites = [];
 
@@ -307,9 +338,24 @@ export class PixiRenderer {
     const w = tiles[0]?.length ?? 0;
     const hw = iso.tileW / 2;
     const hh = iso.tileH / 2;
+    const hubMap = data.mode === 'hub' ? data.hubMap : undefined;
+    const backdropMode = hubMap?.backdropMode ?? 'blended';
+    this.currentBackdropMode = backdropMode;
 
-    const envSeed = (data.mode === 'hub' ? 9103 : 3001 + (data.combat?.roomIndex ?? 0) * 197 + (data.combat?.dungeonId === 'bramble_bog' ? 701 : 0));
-    buildSurroundingEnvironment(this.envLayer, { theme, gridW: w, gridH: h, iso, seed: envSeed });
+    if (backdropMode === 'blended') {
+      const envSeed = (data.mode === 'hub' ? 9103 : 3001 + (data.combat?.roomIndex ?? 0) * 197 + (data.combat?.dungeonId === 'bramble_bog' ? 701 : 0));
+      const excludeRect = hubMap?.id === 'town_square'
+        ? { minX: -4.5, maxX: 3.2, minY: -4.5, maxY: 3.2 }
+        : undefined;
+      buildSurroundingEnvironment(this.envLayer, { theme, gridW: w, gridH: h, iso, seed: envSeed, excludeRect, hubMapId: hubMap?.id });
+    }
+
+    if (hubMap?.landmarks?.some((l) => l.kind === 'forge_cutaway_walls')) {
+      const wallGfx = new Graphics();
+      drawForgeInteriorWalls(wallGfx, w, h, iso, theme);
+      this.envLayer.addChild(wallGfx);
+      this.cutawayWallGfx = wallGfx;
+    }
 
     const kinds: IsoTileKind[] = ['stoneA', 'stoneB', 'pathA', 'pathB', 'mud', 'hazard', 'exit', 'portal'];
     const texMap = new Map<IsoTileKind, Texture>();
@@ -319,8 +365,21 @@ export class PixiRenderer {
       this.staticTextures.push(t);
     }
 
+    const defaultSurface: TileSurfaceId = hubMap?.defaultSurface ?? (data.mode === 'hub' ? 'grass' : 'cobble');
+    const surfaceTexCache = new Map<string, Texture>();
+    const getSurfaceTex = (surface: TileSurfaceId, parity: 0 | 1, variant: TileVariant): Texture => {
+      const key = `${surface}:${parity}:${variant}`;
+      const existing = surfaceTexCache.get(key);
+      if (existing) return existing;
+      const tex = Texture.from(createSurfaceTileCanvas(theme, surface, parity, variant, iso.tileW, iso.tileH));
+      surfaceTexCache.set(key, tex);
+      this.staticTextures.push(tex);
+      return tex;
+    };
+
     const skirtGfx = new Graphics();
     const tileSprites = new Container();
+    this.floorDecalGfx.clear();
     this.gridGfx.clear();
 
     for (let y = 0; y < h; y++) {
@@ -348,25 +407,39 @@ export class PixiRenderer {
         }
 
         if (type === 'wall') {
-          skirtGfx.poly(diamond(c.x, c.y + 1, hw * 0.98, hh * 0.98)).fill({ color: 0x000000, alpha: 0.38 });
+          skirtGfx.poly(diamond(c.x, c.y + 1, hw * 0.98, hh * 0.98)).fill({ color: 0x000000, alpha: 0.22 });
         }
 
         if (type === 'water') {
-          // Recessed water basin lip sitting flush inside the flat terrain
+          // Recessed water basin lip on outer edges only so multi-tile ponds stay seamless
           const lipH = Math.round(hh * 0.24);
           const topPts = diamond(c.x, c.y, hw, hh);
           const [tx, ty, rx, ry, , , lx, ly] = topPts;
-          skirtGfx.poly([tx, ty, rx, ry, rx, ry + lipH, tx, ty + lipH]).fill({ color: 0x0b151c });
-          skirtGfx.poly([tx, ty, lx, ly, lx, ly + lipH, tx, ty + lipH]).fill({ color: 0x071017 });
+          if (tiles[y - 1]?.[x] !== 'water') {
+            skirtGfx.poly([tx, ty, rx, ry, rx, ry + lipH, tx, ty + lipH]).fill({ color: 0x0b151c });
+          }
+          if (tiles[y]?.[x - 1] !== 'water') {
+            skirtGfx.poly([tx, ty, lx, ly, lx, ly + lipH, tx, ty + lipH]).fill({ color: 0x071017 });
+          }
           const waterPts = diamond(c.x, c.y + lipH, hw, hh);
           skirtGfx.poly(waterPts).fill({ color: hexNum(theme.waterDeep) });
         } else {
-          const isHub = data.mode === 'hub' && data.hubMap;
-          const isPlaza = isHub && data.hubMap?.id === 'town_square' && x >= 4 && x <= 7 && y >= 4 && y <= 7;
-          const isPath = isHub && (((y === 5 || y === 6) && x >= 1 && x <= 10) || isPlaza);
-          const kind: IsoTileKind =
-            type === 'hazard' ? 'hazard' : type === 'mud' ? 'mud' : type === 'exit' ? 'exit' : type === 'portal' ? 'portal' : isPath ? ((x + y) % 2 === 0 ? 'pathA' : 'pathB') : (x + y) % 2 === 0 ? 'stoneA' : 'stoneB';
-          const sp = new Sprite(texMap.get(kind));
+          let tileTex: Texture | undefined;
+          if (type === 'hazard') tileTex = texMap.get('hazard');
+          else if (type === 'mud') tileTex = texMap.get('mud');
+          else if (type === 'exit') tileTex = texMap.get('exit');
+          else if (type === 'portal') tileTex = texMap.get('portal');
+          else if (hubMap && (hubMap.surfaceMap || hubMap.defaultSurface)) {
+            const surface = hubMap.surfaceMap?.[y]?.[x] ?? defaultSurface;
+            tileTex = getSurfaceTex(surface, ((x + y) & 1) as 0 | 1, tileVariantAt(x, y));
+          } else {
+            const isPath = hubMap && ((y === 5 || y === 6) && x >= 1 && x <= 10);
+            const kind: IsoTileKind = isPath
+              ? ((x + y) % 2 === 0 ? 'pathA' : 'pathB')
+              : ((x + y) % 2 === 0 ? 'stoneA' : 'stoneB');
+            tileTex = texMap.get(kind);
+          }
+          const sp = new Sprite(tileTex);
           sp.anchor.set(0.5);
           sp.position.set(c.x, c.y);
           sp.width = iso.tileW;
@@ -381,7 +454,14 @@ export class PixiRenderer {
       }
     }
 
-    this.groundLayer.addChild(skirtGfx, tileSprites, this.waterGfx, this.gridGfx);
+    if (hubMap && (hubMap.surfaceMap || hubMap.defaultSurface === 'grass')) {
+      drawSurfaceTransitionDecals(this.floorDecalGfx, tiles, hubMap.surfaceMap, defaultSurface, theme, iso);
+    }
+    if (hubMap?.id === 'forge') {
+      drawForgeFloorGrate(this.floorDecalGfx, iso);
+    }
+
+    this.groundLayer.addChild(skirtGfx, tileSprites, this.floorDecalGfx, this.waterGfx, this.gridGfx);
 
     const pillW = iso.tileW * 0.88;
     const pillTileH = iso.tileH * 0.88;
@@ -390,6 +470,18 @@ export class PixiRenderer {
     const tallTex = Texture.from(createIsoPillarCanvas(theme, pillW, pillTileH, pillH));
     const flatTex = Texture.from(createIsoPillarCanvas(theme, pillW, pillTileH, flatH));
     this.staticTextures.push(tallTex, flatTex);
+
+    const obsSpecCache = new Map<string, { tex: Texture; w: number; h: number; anchorY: number; isTall: boolean }>();
+    const getObsSpec = (kind: 'tree_round' | 'tree_tall' | 'rock_cluster') => {
+      const existing = obsSpecCache.get(kind);
+      if (existing) return existing;
+      const spec = createObstacleCanvas(theme, kind, iso.tileW, iso.tileH);
+      const tex = Texture.from(spec.canvas);
+      this.staticTextures.push(tex);
+      const entry = { tex, w: spec.logicalW, h: spec.logicalH, anchorY: spec.anchorY, isTall: spec.isTall };
+      obsSpecCache.set(kind, entry);
+      return entry;
+    };
 
     const tallLogH = pillTileH + pillH + 2;
     const flatLogH = pillTileH + flatH + 2;
@@ -400,11 +492,26 @@ export class PixiRenderer {
       for (let x = 0; x < w; x++) {
         if (tiles[y][x] !== 'wall') continue;
         const c = gridToScreen({ x, y }, iso);
-        const tallNode = new Sprite(tallTex);
-        tallNode.anchor.set(0.5, tallAnchorY);
-        tallNode.position.set(c.x, c.y);
-        tallNode.width = pillW + 2;
-        tallNode.height = tallLogH;
+        const variant: ObstacleVisualKind = hubMap?.obstacleVariants?.[`${x},${y}`] ?? 'pillar';
+
+        let tallNode: Sprite | null = null;
+        let isTall = false;
+        if (variant === 'pillar') {
+          tallNode = new Sprite(tallTex);
+          tallNode.anchor.set(0.5, tallAnchorY);
+          tallNode.position.set(c.x, c.y);
+          tallNode.width = pillW + 2;
+          tallNode.height = tallLogH;
+          isTall = true;
+        } else if (variant === 'tree_round' || variant === 'tree_tall' || variant === 'rock_cluster') {
+          const spec = getObsSpec(variant);
+          tallNode = new Sprite(spec.tex);
+          tallNode.anchor.set(0.5, spec.anchorY);
+          tallNode.position.set(c.x, c.y);
+          tallNode.width = spec.w;
+          tallNode.height = spec.h;
+          isTall = spec.isTall;
+        }
 
         const flatNode = new Sprite(flatTex);
         flatNode.anchor.set(0.5, flatAnchorY);
@@ -412,14 +519,21 @@ export class PixiRenderer {
         flatNode.width = pillW + 2;
         flatNode.height = flatLogH;
         flatNode.alpha = 0.55;
-        this.pillars.push({ pos: { x, y }, tallNode, flatNode });
+        this.pillars.push({ pos: { x, y }, variant, isTall, tallNode, flatNode });
       }
     }
 
-    if (data.mode === 'hub' && data.hubMap) {
-      const spots = data.hubMap.id === 'town_square' ? [{ x: 5, y: 4 }, { x: 10, y: 4 }] : [{ x: 1, y: 4 }, { x: 8, y: 4 }];
-      for (const p of spots) this.lightPositions.push({ pos: p, color: theme.torchColor, scale: 2.5 });
-      if (data.hubMap.portal) this.lightPositions.push({ pos: data.hubMap.portal.pos, color: theme.portalGlow, scale: 2.4, isPortal: true });
+    if (hubMap) {
+      if (hubMap.id === 'town_square') {
+        this.lightPositions.push({ pos: { x: 2, y: 2 }, color: theme.torchColor, scale: 2.2 });
+        this.lightPositions.push({ pos: { x: 10, y: 2 }, color: theme.torchColor, scale: 1.9 });
+      } else if (hubMap.id === 'forge') {
+        this.lightPositions.push({ pos: { x: 1, y: 1 }, color: theme.torchColor, scale: 3.2 });
+        this.lightPositions.push({ pos: { x: 3.5, y: 3.5 }, color: 0xffb347, scale: 2.8 });
+      } else {
+        for (const p of [{ x: 1, y: 4 }, { x: 8, y: 4 }]) this.lightPositions.push({ pos: p, color: theme.torchColor, scale: 2.5 });
+      }
+      if (hubMap.portal) this.lightPositions.push({ pos: hubMap.portal.pos, color: theme.portalGlow, scale: 2.4, isPortal: true });
     } else if (data.combat && data.combat.roomIndex >= 2) {
       for (const p of [{ x: 0, y: 0 }, { x: w - 1, y: 0 }]) {
         if (tiles[p.y]?.[p.x] === 'floor') this.lightPositions.push({ pos: p, color: theme.torchColor, scale: 2.6 });
@@ -452,7 +566,10 @@ export class PixiRenderer {
       const hw = iso.tileW / 2;
       const hh = iso.tileH / 2;
       const shallow = hexNum(theme.waterShallow);
+      const waterDeep = hexNum(theme.waterDeep);
       const foam = hexNum(theme.waterFoam);
+      const s = iso.tileW / 56;
+      const showLilyPads = theme.envStyle === 'meadow' || theme.envStyle === 'forest' || theme.envStyle === 'bog';
       for (let y = 0; y < tiles.length; y++) {
         for (let x = 0; x < tiles[y].length; x++) {
           if (tiles[y][x] !== 'water') continue;
@@ -463,6 +580,43 @@ export class PixiRenderer {
           const rx = Math.sin(data.time * 1.9 + x + y) * hw * 0.16;
           this.waterGfx.moveTo(c.x - hw * 0.28 + rx, cy - hh * 0.1).lineTo(c.x + hw * 0.18 + rx, cy + hh * 0.06)
             .stroke({ color: foam, alpha: 0.24 + wave * 0.12, width: 1.4 });
+
+          if (!showLilyPads) continue;
+          const hash = ((x * 73856093) ^ (y * 19349663)) >>> 0;
+          if (hash % 5 < 2) continue;
+          const padCount = (hash >> 3) % 3 === 0 ? 2 : 1;
+          for (let i = 0; i < padCount; i++) {
+            const pHash = ((hash >> (i * 5 + 1)) ^ (i * 97)) >>> 0;
+            const driftX = Math.sin(data.time * 1.15 + x * 1.7 + y * 1.3 + i * 2.4) * 1.4 * s;
+            const driftY = Math.cos(data.time * 0.95 + x + y * 1.9 + i * 1.8) * 0.7 * s;
+            const ox = (((pHash % 100) / 100) - 0.5) * hw * 0.68 + driftX;
+            const oy = ((((pHash >> 7) % 100) / 100) - 0.5) * hh * 0.56 + driftY;
+            const px = c.x + ox;
+            const py = cy + oy;
+            const prx = (i === 0 ? 7.4 : 5.4) * s;
+            const pry = prx * 0.5;
+            // Subtle shadow, cel-shaded green pad, dark ink outline
+            this.waterGfx.ellipse(px + 0.8 * s, py + 1.2 * s, prx, pry).fill({ color: 0x0b1f29, alpha: 0.28 });
+            this.waterGfx.ellipse(px, py, prx, pry)
+              .fill({ color: 0x4d8249 })
+              .stroke({ color: 0x1f361f, width: 1.2 * s });
+            this.waterGfx.ellipse(px - prx * 0.16, py - pry * 0.16, prx * 0.6, pry * 0.54)
+              .fill({ color: 0x7ab068, alpha: 0.78 });
+            // V-notch wedge cut out in water color
+            const notchDir = pHash % 2 === 0 ? 1 : -1;
+            this.waterGfx.poly([
+              px, py,
+              px + notchDir * prx * 1.05, py - pry * 0.26,
+              px + notchDir * prx * 0.92, py + pry * 0.36,
+            ]).fill({ color: waterDeep });
+            // Occasional tiny lotus blossom on the first pad
+            if (i === 0 && (pHash % 4) === 0) {
+              const bx = px - notchDir * prx * 0.18;
+              const by = py - pry * 0.28;
+              this.waterGfx.circle(bx, by, 2.7 * s).fill({ color: 0xfbcfe8 }).stroke({ color: 0x6b2144, width: 0.9 * s });
+              this.waterGfx.circle(bx, by, 1.15 * s).fill({ color: 0xfef08a });
+            }
+          }
         }
       }
     }
@@ -489,7 +643,15 @@ export class PixiRenderer {
   private renderHubDynamic(data: RenderContextData, map: HubMap, iso: IsoConfig): void {
     const hw = iso.tileW / 2;
     const hh = iso.tileH / 2;
-    if (data.hoverCell && map.tiles[data.hoverCell.y]?.[data.hoverCell.x] && map.tiles[data.hoverCell.y][data.hoverCell.x] !== 'wall') {
+    const pPos = data.hubPlayerVisual ?? data.hubPlayerPos ?? map.spawnPos;
+    const hoveredInteractable = data.hoveredInteractableId ?? null;
+
+    if (this.cutawayWallGfx) this.cutawayWallGfx.alpha = this.tacticalMode ? 0.35 : 1;
+
+    const overAnvil = Boolean(
+      data.hoverCell && map.npcs.some((n) => n.role === 'anvil' && samePos(n.pos, data.hoverCell!)),
+    );
+    if (data.hoverCell && !overAnvil && map.tiles[data.hoverCell.y]?.[data.hoverCell.x] && map.tiles[data.hoverCell.y][data.hoverCell.x] !== 'wall') {
       const sc = gridToScreen(data.hoverCell, iso);
       this.zoneGfx.poly(diamond(sc.x, sc.y, hw - 1, hh - 0.5))
         .fill({ color: 0xffffff, alpha: 0.22 })
@@ -498,9 +660,59 @@ export class PixiRenderer {
 
     const sortable: Array<{ depth: number; node: Container }> = [];
     for (const p of this.pillars) {
-      const node = this.tacticalMode ? p.flatNode : p.tallNode;
-      node.alpha = this.tacticalMode ? 0.55 : data.hoverCell && isOccludedByPillar(p.pos, data.hoverCell) ? 0.78 : 1;
-      sortable.push({ depth: p.pos.x + p.pos.y, node });
+      if (this.tacticalMode) {
+        p.flatNode.alpha = 0.55;
+        sortable.push({ depth: p.pos.x + p.pos.y, node: p.flatNode });
+        continue;
+      }
+      if (!p.tallNode) continue;
+      let occluded = Boolean(data.hoverCell && isOccludedByObstacle(p, data.hoverCell));
+      if (!occluded && isOccludedByObstacle(p, pPos)) occluded = true;
+      if (!occluded && map.npcs.some((n) => isOccludedByObstacle(p, n.pos))) occluded = true;
+      p.tallNode.alpha = occluded ? 0.38 : 1;
+      sortable.push({ depth: p.pos.x + p.pos.y, node: p.tallNode });
+    }
+
+    // Custom multi-tile landmarks (hidden in Tactical Mode so uniform flat blocks show clearly)
+    if (!this.tacticalMode && map.landmarks) {
+      for (const lm of map.landmarks) {
+        if (lm.kind === 'forge_exterior') {
+          const isDoorHovered = hoveredInteractable === lm.interactableId;
+          const g = new Graphics();
+          drawForgeExterior(g, iso, isDoorHovered, data.time);
+          sortable.push({ depth: -10, node: g });
+          if (isDoorHovered) {
+            const dc = gridToScreen({ x: 2.3, y: 1.2 }, iso);
+            this.labels.addPill(this.iso.originX + dc.x, this.iso.originY + dc.y - 58 * (iso.tileW / 56), 'Enter Forge', '#2c1808', '#fde68a');
+          }
+        } else if (lm.kind === 'market_stall') {
+          const isStallHovered =
+            hoveredInteractable === lm.interactableId ||
+            Boolean(data.hoverCell && map.npcs.some((n) => n.role === 'merchant' && samePos(n.pos, data.hoverCell!)));
+          const backG = new Graphics();
+          drawMarketStallBack(backG, iso);
+          sortable.push({ depth: 11 + 1 + 0.02, node: backG });
+          const frontG = new Graphics();
+          drawMarketStallFront(frontG, iso, isStallHovered);
+          sortable.push({ depth: 11.5, node: frontG });
+        } else if (lm.kind === 'forge_smelter') {
+          const g = new Graphics();
+          drawForgeSmelter(g, iso, data.time);
+          sortable.push({ depth: -10, node: g });
+          const props: Array<{ kind: ForgePropKind; pos: { x: number; y: number } }> = [
+            { kind: 'brazier', pos: { x: 4, y: 0 } },
+            { kind: 'ingot_table', pos: { x: 6, y: 0 } },
+            { kind: 'weapon_rack', pos: { x: 0, y: 2 } },
+            { kind: 'workbench', pos: { x: 0, y: 4 } },
+            { kind: 'quench_barrel', pos: { x: 0, y: 6 } },
+          ];
+          for (const pr of props) {
+            const pg = new Graphics();
+            drawForgePerimeterProp(pg, pr.kind, pr.pos, iso, data.time);
+            sortable.push({ depth: pr.pos.x + pr.pos.y, node: pg });
+          }
+        }
+      }
     }
 
     if (map.portal) {
@@ -512,29 +724,33 @@ export class PixiRenderer {
       this.labels.addPill(this.iso.originX + sc.x, this.iso.originY + sc.y - 52, map.portal.label, '#4a235a', '#f4ecf7');
     }
 
-    for (const ex of map.exits) {
-      if (ex.pos.y === 5) {
-        const sc = gridToScreen(ex.pos, iso);
-        this.labels.addPill(this.iso.originX + sc.x, this.iso.originY + sc.y - 22, ex.label, '#7d5b00', '#fff4c7');
-      }
-    }
-
     const unitScale = (iso.tileW / 56) * 0.68;
     for (const npc of map.npcs) {
       const sc = gridToScreen(npc.pos, iso);
-      const sp = new Sprite(this.spriteCache.getNpcTexture(npc));
+      const isAnvilHovered = npc.role === 'anvil' && Boolean(data.hoverCell && samePos(npc.pos, data.hoverCell));
+      if (npc.role === 'anvil') {
+        const g = new Graphics();
+        drawForgeAnvil(g, npc.pos, iso, isAnvilHovered);
+        sortable.push({ depth: npc.pos.x + npc.pos.y + 0.05, node: g });
+        if (isAnvilHovered) {
+          this.labels.addPill(this.iso.originX + sc.x, this.iso.originY + sc.y - 46 * (iso.tileW / 56), npc.name, '#2c1808', '#fde68a');
+        }
+        continue;
+      }
+      const sp = new Sprite(this.spriteCache.getNpcTexture(npc, false));
       sp.anchor.set(0.5, 0.84);
-      sp.position.set(sc.x, sc.y + Math.sin(data.time * 2.5 + npc.pos.x) * 1.5);
+      const bobOffset = Math.sin(data.time * 2.5 + npc.pos.x) * 1.5;
+      sp.position.set(sc.x, sc.y + bobOffset);
       sp.scale.set(unitScale);
       sortable.push({ depth: npc.pos.x + npc.pos.y + 0.05, node: sp });
-      this.labels.addPill(this.iso.originX + sc.x, this.iso.originY + sc.y - (npc.role === 'merchant' ? 66 : 54) * (iso.tileW / 56), npc.name, '#2c2419', '#fffdf6');
+      const labelLift = npc.hideBuiltInStall ? 76 : npc.role === 'merchant' ? 66 : 54;
+      this.labels.addPill(this.iso.originX + sc.x, this.iso.originY + sc.y - labelLift * (iso.tileW / 56), npc.name, '#2c2419', '#fffdf6');
       if (npc.role === 'quest' && (data.quests ?? []).some((q) => (q.completed && !q.turnedIn) || (!q.accepted && !q.turnedIn))) {
         const hasTurnIn = (data.quests ?? []).some((q) => q.completed && !q.turnedIn);
         this.labels.addPill(this.iso.originX + sc.x, this.iso.originY + sc.y - 72 * (iso.tileW / 56), hasTurnIn ? '?' : '!', '#2c2419', hasTurnIn ? '#f1c40f' : '#e67e22');
       }
     }
 
-    const pPos = data.hubPlayerVisual ?? data.hubPlayerPos ?? map.spawnPos;
     const pAnim = data.hubPlayerAnim ?? createDefaultAnim('se');
     const pSc = gridToScreen(pPos, iso);
     const berserkerSkin = getRigSkin('berserker');
@@ -563,9 +779,14 @@ export class PixiRenderer {
 
     const sortable: Array<{ depth: number; node: Container }> = [];
     for (const p of this.pillars) {
-      const node = this.tacticalMode ? p.flatNode : p.tallNode;
-      node.alpha = this.tacticalMode ? 0.55 : data.hoverCell && isOccludedByPillar(p.pos, data.hoverCell) ? 0.78 : 1;
-      sortable.push({ depth: p.pos.x + p.pos.y, node });
+      if (this.tacticalMode) {
+        p.flatNode.alpha = 0.55;
+        sortable.push({ depth: p.pos.x + p.pos.y, node: p.flatNode });
+        continue;
+      }
+      if (!p.tallNode) continue;
+      p.tallNode.alpha = data.hoverCell && isOccludedByObstacle(p, data.hoverCell) ? 0.38 : 1;
+      sortable.push({ depth: p.pos.x + p.pos.y, node: p.tallNode });
     }
 
     const activeRigIds = new Set<string>();
@@ -597,7 +818,7 @@ export class PixiRenderer {
 
         if (!this.tacticalMode) {
           for (const pill of this.pillars) {
-            if (isOccludedByPillar(pill.pos, u.pos)) {
+            if (pill.tallNode && isOccludedByObstacle(pill, u.pos)) {
               pill.tallNode.alpha = Math.min(pill.tallNode.alpha, 0.38);
             }
           }
@@ -620,13 +841,18 @@ export class PixiRenderer {
 
       drawUnitHudAndStatuses(this.entityHudGfx, u, ux, uy, iso, this.creatureMode);
 
-      if (!this.tacticalMode && this.pillars.some((pill) => isOccludedByPillar(pill.pos, u.pos))) {
+      if (!this.tacticalMode && this.pillars.some((pill) => isOccludedByObstacle(pill, u.pos))) {
         const ghost = new Sprite(tex);
         ghost.anchor.set(0.5, 0.84);
         ghost.position.set(ux, uy);
         ghost.scale.set(drawScale);
         ghost.alpha = 0.45;
         this.xrayLayer.addChild(ghost);
+        for (const pill of this.pillars) {
+          if (pill.tallNode && isOccludedByObstacle(pill, u.pos)) {
+            pill.tallNode.alpha = Math.min(pill.tallNode.alpha, 0.38);
+          }
+        }
       }
     }
 
@@ -725,6 +951,24 @@ export class PixiRenderer {
 
   private updateEmbers(time: number, theme: RendererTheme): void {
     this.emberGfx.clear();
+    if (this.currentBackdropMode === 'void') {
+      // Localized sparks strictly above the smelter & central floor grate (zero in black void)
+      const localIso: IsoConfig = { originX: 0, originY: 0, tileW: this.iso.tileW, tileH: this.iso.tileH };
+      const s = this.iso.tileW / 56;
+      const sources = [
+        gridToScreen({ x: 1, y: 0.8 }, localIso),
+        gridToScreen({ x: 3.5, y: 3.5 }, localIso),
+      ];
+      for (let i = 0; i < 10; i++) {
+        const src = sources[i % 2];
+        const phase = (time * (0.45 + (i % 3) * 0.14) + i * 0.37) % 1;
+        const px = src.x + Math.sin(time * 2.1 + i * 1.9) * (10 + (i % 4) * 3) * s;
+        const py = src.y - phase * 38 * s - (i % 2 === 0 ? 18 * s : 2 * s);
+        const a = Math.sin(phase * Math.PI) * 0.72;
+        this.emberGfx.circle(px, py, (1.4 + (i % 2) * 0.5) * s).fill({ color: theme.emberColor, alpha: a });
+      }
+      return;
+    }
     for (const e of this.embers) {
       const px = e.x + Math.sin(time * 0.6 + e.life) * 26;
       const py = ((e.y + e.vy * time) % 360 + 360) % 360;

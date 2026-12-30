@@ -1284,57 +1284,113 @@ export function drawDetailedNpc(
   scale: number,
   npc: HubNpc,
   time: number,
+  hovered = false,
 ): void {
   const bob = Math.sin(time * 2.5 + npc.pos.x) * 1.8;
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(scale, scale);
 
-  ctx.fillStyle = 'rgba(20, 28, 16, 0.25)';
-  ctx.beginPath();
-  ctx.ellipse(0, 3, 15, 7, 0, 0, Math.PI * 2);
-  ctx.fill();
+  if (npc.role !== 'anvil') {
+    ctx.fillStyle = 'rgba(20, 28, 16, 0.25)';
+    ctx.beginPath();
+    ctx.ellipse(0, 3, 15, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   ctx.strokeStyle = '#241b12';
   ctx.lineWidth = 1.6;
 
   if (npc.role === 'anvil') {
-    // Wooden stump base
-    ctx.fillStyle = '#7e5109';
+    const outline = hovered ? '#fde047' : '#1a120d';
+    const outlineW = hovered ? 2.2 : 1.5;
+    if (hovered) {
+      // Golden doorway-style hover halo behind the anvil & stump
+      ctx.fillStyle = 'rgba(253, 224, 71, 0.42)';
+      ctx.beginPath();
+      ctx.ellipse(0, -14, 24, 18, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Grounded cylindrical wooden chopping stump
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = outlineW;
+    ctx.fillStyle = hovered ? '#8a5d36' : '#754c29';
     ctx.beginPath();
-    ctx.roundRect(-11, -10, 22, 12, 3);
+    ctx.moveTo(-14, -12);
+    ctx.lineTo(-14, -1);
+    ctx.ellipse(0, -1, 14, 6.5, 0, Math.PI, 0, true);
+    ctx.lineTo(14, -12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = hovered ? '#6b4524' : '#57361b';
+    ctx.beginPath();
+    ctx.moveTo(0, -12);
+    ctx.lineTo(0, 5.5);
+    ctx.ellipse(0, -1, 14, 6.5, 0, Math.PI * 0.5, 0, true);
+    ctx.lineTo(14, -12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-14, -12);
+    ctx.lineTo(-14, -1);
+    ctx.ellipse(0, -1, 14, 6.5, 0, Math.PI, 0, true);
+    ctx.lineTo(14, -12);
+    ctx.stroke();
+    // Cut-wood top ellipse
+    ctx.fillStyle = hovered ? '#b88855' : '#a67746';
+    ctx.beginPath();
+    ctx.ellipse(0, -12, 14, 6.5, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    // Iron anvil body
-    ctx.fillStyle = '#5d6d7e';
+
+    // Isometric dark-iron anvil body seated on stump
+    ctx.fillStyle = hovered ? '#5d6675' : '#4a515e';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = outlineW;
     ctx.beginPath();
-    ctx.moveTo(-16, -21);
-    ctx.lineTo(14, -21);
-    ctx.lineTo(10, -13);
-    ctx.lineTo(12, -8);
-    ctx.lineTo(-10, -8);
-    ctx.lineTo(-8, -14);
+    ctx.moveTo(-20, -24); // pointed horn tip (left)
+    ctx.lineTo(-10, -26);
+    ctx.lineTo(16, -26); // flared heel (right)
+    ctx.lineTo(13, -21);
+    ctx.lineTo(8, -19);
+    ctx.lineTo(11, -12); // right foot
+    ctx.lineTo(-9, -12); // left foot
+    ctx.lineTo(-7, -19);
+    ctx.lineTo(-13, -21);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    // Specular horn top
-    ctx.fillStyle = '#aeb6bf';
-    ctx.fillRect(-13, -23, 25, 4);
-    // Resting hammer
-    ctx.strokeStyle = '#6e4f28';
-    ctx.lineWidth = 2.6;
+    // Flat angled steel top face
+    ctx.fillStyle = hovered ? '#99a3b3' : '#7c8696';
     ctx.beginPath();
-    ctx.moveTo(-2, -23);
-    ctx.lineTo(9, -31);
+    ctx.moveTo(-10, -26);
+    ctx.lineTo(16, -26);
+    ctx.lineTo(11, -30);
+    ctx.lineTo(-11, -30);
+    ctx.closePath();
+    ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#34495e';
-    ctx.fillRect(6, -34, 7, 5);
+
+    // Small flat blacksmith hammer resting across top face
+    ctx.strokeStyle = '#6e4726';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-6, -28);
+    ctx.lineTo(8, -28);
+    ctx.stroke();
+    ctx.fillStyle = '#3f4754';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = hovered ? 1.5 : 1.1;
+    ctx.beginPath();
+    ctx.roundRect(-8, -32, 6, 7.5, 1);
+    ctx.fill();
+    ctx.stroke();
     ctx.restore();
     return;
   }
 
-  // Market stall canopy behind Barnaby
-  if (npc.role === 'merchant') {
+  // Market stall canopy behind Barnaby (skipped when replaced by physical landmark stall)
+  if (npc.role === 'merchant' && !npc.hideBuiltInStall) {
     ctx.fillStyle = '#6e4f28';
     ctx.fillRect(-22, -52, 3.5, 50);
     ctx.fillRect(18.5, -52, 3.5, 50);
