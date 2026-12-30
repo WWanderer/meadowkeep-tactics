@@ -48,6 +48,7 @@ function def(
       | 'refundApOnKill'
       | 'cdReduceOnCritKill'
       | 'refundChargeOnKill'
+      | 'critMultOnKill'
       | 'rank3Perk'
     >
   >,
@@ -107,7 +108,7 @@ const cln = (count: number, target: 'ally' | 'self' | 'any' | 'summon' = 'self')
   target,
 });
 const st = (
-  status: 'poison' | 'vulnerable' | 'ap_drain' | 'mp_drain' | 'taunt' | 'overclock_explode',
+  status: 'poison' | 'vulnerable' | 'fortify' | 'ap_drain' | 'mp_drain' | 'taunt' | 'overclock_explode',
   value: number,
   duration: number,
   target: 'enemy' | 'ally' | 'self' | 'any' | 'summon' = 'enemy',
@@ -396,59 +397,80 @@ const ALL_SPELLS: Spell[] = [
   // =========================================================================
   // 6. VESPER — Summoner (Water / Earth / Dark / Neutral)
   // =========================================================================
-  // Water
-  def('summoner_dew_dart', 'Dew Dart', 'water', 1, 3, 1, 5, 'any', true, 'single', 0, 2, 'enemy', 'beam',
-    [dmg(19, 'water')]),
-  def('summoner_spirit_link', 'Spirit Link', 'water', 1, 2, 0, 4, 'any', false, 'single', 1, 1, 'ally', 'heal',
-    [heal(20, 'water', 'ally'), shd(10, 'ally')]),
-  def('summoner_mist_ripple', 'Mist Ripple', 'water', 4, 3, 1, 4, 'any', false, 'cross1', 1, 1, 'any', 'heal',
-    [heal(16, 'water', 'ally'), dmg(15, 'water', 'enemy')]),
-  def('summoner_tidal_tether', 'Tidal Tether', 'water', 9, 3, 1, 5, 'any', true, 'single', 2, 1, 'enemy', 'beam',
-    [dmg(18, 'water'), st('ap_drain', 2, 1)]),
-  def('summoner_fae_monsoon', 'Fae Monsoon', 'water', 15, 4, 1, 4, 'any', false, 'circle1', 2, 1, 'any', 'heal',
-    [heal(24, 'water', 'ally'), dmg(24, 'water', 'enemy')]),
-  // Earth
-  def('summoner_thorn_lash', 'Thorn Lash', 'earth', 1, 3, 1, 4, 'any', true, 'single', 0, 2, 'enemy', 'slash',
-    [dmg(20, 'earth')]),
-  def('summoner_grasping_roots', 'Grasping Roots', 'earth', 1, 2, 1, 4, 'any', true, 'single', 0, 2, 'enemy', 'beam',
-    [dmg(12, 'earth'), st('mp_drain', 2, 1)], { maxCastsPerTarget: 1 }),
-  def('summoner_bramble_patch', 'Bramble Patch', 'earth', 4, 3, 1, 4, 'any', false, 'cross1', 1, 1, 'any', 'shockwave',
-    [dmg(17, 'earth')]),
-  def('summoner_briar_snare', 'Briar Snare', 'earth', 9, 3, 1, 4, 'any', false, 'cross1', 3, 1, 'any', 'shockwave',
+  // Water — Team Support, Boosts & Long-Range Focus
+  def('summoner_summon_sprite', 'Summon: Sprite', 'water', 1, 3, 1, 3, 'any', false, 'single', 4, 1, 'empty', 'heal',
     [{
-      kind: 'place_zone', zoneKind: 'glyph', name: 'Briar Snare', color: '#b45309', duration: 2,
-      effects: [{ kind: 'damage', amount: 15, element: 'earth' }, { kind: 'status', status: 'mp_drain', value: 2, duration: 1 }],
+      kind: 'summon', summonKind: 'sprite', name: 'Sprite', maxHp: 60, ap: 6, mp: 4, baseElemPct: 10,
+      baseTackle: 5, baseFlee: 25,
+      spellIds: ['summon_sprite_dewdrop', 'summon_sprite_dart'], color: '#38bdf8', accentColor: '#e0f2fe', preferredRange: 'support', maxActive: 2,
     }]),
-  def('summoner_worldtree_wrath', 'Worldtree Wrath', 'earth', 15, 4, 1, 4, 'any', false, 'circle1', 2, 1, 'any', 'shockwave',
-    [dmg(27, 'earth'), st('vulnerable', 25, 1)]),
-  // Dark
-  def('summoner_spirit_bolt', 'Spirit Bolt', 'dark', 1, 3, 1, 5, 'any', true, 'single', 0, 2, 'enemy', 'beam',
-    [dmg(21, 'dark')]),
-  def('summoner_hex_whisper', 'Hex Whisper', 'dark', 1, 2, 1, 5, 'any', true, 'single', 0, 2, 'enemy', 'beam',
-    [dmg(11, 'dark'), st('poison', 11, 2, 'enemy', 'dark')], { maxCastsPerTarget: 1 }),
-  def('summoner_soul_siphon', 'Soul Siphon', 'dark', 4, 3, 1, 4, 'any', true, 'single', 1, 1, 'enemy', 'beam',
-    [dmg(17, 'dark'), heal(12, 'dark', 'self')]),
-  def('summoner_wailing_curse', 'Wailing Curse', 'dark', 9, 3, 1, 5, 'any', true, 'single', 2, 1, 'enemy', 'beam',
-    [dmg(18, 'dark'), resShred('dark', 20, 2)]),
-  def('summoner_phantom_requiem', 'Phantom Requiem', 'dark', 15, 4, 1, 5, 'any', false, 'cross1', 2, 1, 'any', 'shockwave',
-    [dmg(26, 'dark'), st('ap_drain', 1, 1)]),
-  // Neutral
-  def('summoner_summon_sprite', 'Summon Sprite', 'neutral', 1, 3, 1, 3, 'any', false, 'single', 4, 1, 'empty', 'heal',
+  def('summoner_tidal_pulse', 'Tidal Pulse', 'water', 1, 3, 1, 5, 'any', true, 'single', 0, 2, 'any', 'beam',
+    [dmg(15, 'water', 'enemy'), heal(16, 'water', 'ally')], { rangeModifiable: true }),
+  def('summoner_flow_state', 'Flow State', 'water', 4, 2, 0, 4, 'any', false, 'cross1', 3, 1, 'any', 'heal',
+    [buff('ap', 2, 2, 'summon'), { kind: 'buff', stat: 'ap', amount: 1, duration: 1, target: 'non_summon_ally', excludeSelf: true }]),
+  def('summoner_riptide', 'Riptide', 'water', 9, 3, 1, 4, 'linear', true, 'cone', 2, 1, 'any', 'shockwave',
+    [dmg(14, 'water'), push(1)]),
+  def('summoner_summon_naiad', 'Summon: Naiad', 'water', 15, 4, 1, 3, 'any', false, 'single', 5, 1, 'empty', 'heal',
     [{
-      kind: 'summon', summonKind: 'sprite', name: 'Meadow Sprite', maxHp: 60, ap: 6, mp: 4, baseElemPct: 10,
-      spellIds: ['summon_sprite_bolt', 'summon_sprite_heal'], color: '#34d399', accentColor: '#a7f3d0', preferredRange: 'support', maxActive: 2,
+      kind: 'summon', summonKind: 'naiad', name: 'Naiad', maxHp: 78, ap: 6, mp: 4, baseElemPct: 15,
+      baseTackle: 5, baseFlee: 25,
+      passiveAura: { kind: 'tidal_renewal', radius: 2, value: 5 },
+      spellIds: ['summon_naiad_bloomwave', 'summon_naiad_grace'], color: '#0ea5e9', accentColor: '#bae6fd', preferredRange: 'support', maxActive: 2,
     }]),
-  def('summoner_wild_whip', 'Wild Whip', 'neutral', 2, 2, 1, 5, 'any', true, 'single', 1, 1, 'ally', 'beam',
-    [buff('all_elem', 30, 2, 'summon'), buff('mp', 2, 2, 'summon'), buff('all_elem', 15, 2, 'non_summon_ally')]),
-  def('summoner_summon_golem', 'Summon Golem', 'neutral', 6, 4, 1, 2, 'any', false, 'single', 5, 1, 'empty', 'shockwave',
+  // Earth — Shields, Tackle & Movement Hinder
+  def('summoner_summon_golem', 'Summon: Rock Golem', 'earth', 1, 4, 1, 2, 'any', false, 'single', 5, 1, 'empty', 'shockwave',
     [{
-      kind: 'summon', summonKind: 'golem', name: 'Bramble Golem', maxHp: 108, ap: 6, mp: 3, baseElemPct: 10,
-      spellIds: ['summon_golem_bash'], color: '#6d28d9', accentColor: '#a7f3d0', heavyLocker: true, preferredRange: 'melee', maxActive: 2,
+      kind: 'summon', summonKind: 'golem', name: 'Rock Golem', maxHp: 110, ap: 6, mp: 3, baseElemPct: 10,
+      baseTackle: 25, baseFlee: 5,
+      spellIds: ['summon_golem_tug', 'summon_golem_slam'], color: '#92400e', accentColor: '#fde68a', heavyLocker: true, preferredRange: 'melee', maxActive: 2,
     }]),
-  def('summoner_spirit_shift', 'Spirit Shift', 'neutral', 12, 2, 1, 4, 'any', false, 'single', 2, 1, 'summon', 'leap',
-    [swp('summon')]),
-  def('summoner_pack_call', 'Pack Call', 'neutral', 18, 2, 0, 0, 'any', false, 'single', 3, 1, 'self', 'shield',
-    [shd(20, 'self'), buff('ap', 1, 1, 'self'), shd(20, 'summon')]),
+  def('summoner_earthen_ward', 'Earthen Ward', 'earth', 1, 3, 1, 4, 'any', false, 'cross1', 1, 1, 'any', 'shield',
+    [{ kind: 'shield', amount: 14, target: 'ally', excludeSelf: true, duration: 2 }, dmg(13, 'earth', 'enemy')]),
+  def('summoner_fortify', 'Fortify', 'earth', 4, 2, 0, 4, 'any', false, 'cross1', 3, 1, 'any', 'shield',
+    [
+      { kind: 'status', status: 'fortify', value: 25, duration: 2, target: 'summon' },
+      { kind: 'status', status: 'fortify', value: 25, duration: 1, target: 'non_summon_ally', excludeSelf: true },
+    ]),
+  def('summoner_seismic_crush', 'Seismic Crush', 'earth', 9, 4, 1, 4, 'any', true, 'single', 2, 1, 'enemy', 'shockwave',
+    [dmg(23, 'earth'), st('mp_drain', 2, 1)]),
+  def('summoner_summon_tree', 'Summon: Living Tree', 'earth', 15, 4, 1, 2, 'any', false, 'single', 5, 1, 'empty', 'shockwave',
+    [{
+      kind: 'summon', summonKind: 'living_tree', name: 'Living Tree', maxHp: 125, ap: 6, mp: 3, baseElemPct: 15,
+      baseTackle: 25, baseFlee: 5,
+      passiveAura: { kind: 'overgrowth', radius: 2, value: 15 },
+      spellIds: ['summon_tree_grasp', 'summon_tree_slam'], color: '#3f6212', accentColor: '#a3e635', heavyLocker: true, preferredRange: 'melee', maxActive: 2,
+    }]),
+  // Dark — Damage & Amplification
+  def('summoner_summon_imp', 'Summon: Cutthroat Imp', 'dark', 1, 3, 1, 3, 'any', false, 'single', 4, 1, 'empty', 'leap',
+    [{
+      kind: 'summon', summonKind: 'imp', name: 'Cutthroat Imp', maxHp: 65, ap: 6, mp: 5, baseElemPct: 10,
+      baseTackle: 15, baseFlee: 15, critChance: 15, critMult: 1.5,
+      spellIds: ['summon_imp_backlash', 'summon_imp_coup'], color: '#6b21a8', accentColor: '#f0abfc', preferredRange: 'melee', maxActive: 2,
+    }]),
+  def('summoner_hex', 'Hex', 'dark', 1, 2, 1, 5, 'any', true, 'single', 0, 2, 'any', 'beam',
+    [resShred('all_res', 20, 1), buff('all_elem', 25, 1, 'ally')], { maxCastsPerTarget: 1 }),
+  def('summoner_malevolence', 'Malevolence', 'dark', 4, 2, 0, 4, 'any', false, 'cross1', 3, 1, 'any', 'beam',
+    [buff('dmg_pct', 25, 2, 'summon'), { kind: 'buff', stat: 'dmg_pct', amount: 15, duration: 1, target: 'non_summon_ally', excludeSelf: true }]),
+  def('summoner_blight_nova', 'Blight Nova', 'dark', 9, 4, 1, 4, 'any', false, 'circle1', 2, 1, 'any', 'shockwave',
+    [dmg(18, 'dark'), st('poison', 10, 2, 'enemy', 'dark')]),
+  def('summoner_summon_dragon', 'Summon: Baby Dragon', 'dark', 15, 4, 1, 3, 'any', false, 'single', 5, 1, 'empty', 'shockwave',
+    [{
+      kind: 'summon', summonKind: 'baby_dragon', name: 'Baby Dragon', maxHp: 90, ap: 6, mp: 4, baseElemPct: 15,
+      baseTackle: 15, baseFlee: 15,
+      passiveAura: { kind: 'draconic_fervor', radius: 2, value: 25 },
+      spellIds: ['summon_dragon_breath', 'summon_dragon_fang'], color: '#4c1d95', accentColor: '#fb7185', preferredRange: 'ranged', maxActive: 2,
+    }]),
+  // Neutral — Summon Control, Positioning & Tempo
+  def('summoner_leash', 'Leash', 'neutral', 1, 1, 1, 6, 'any', false, 'single', 1, 1, 'unit', 'beam',
+    [{ kind: 'leash', duration: 2 }]),
+  def('summoner_transpose', 'Transpose', 'neutral', 2, 2, 0, 6, 'any', false, 'single', 2, 1, 'unit', 'leap',
+    [{ kind: 'transpose' }]),
+  def('summoner_recall', 'Recall', 'neutral', 6, 1, 0, 6, 'any', false, 'single', 1, 1, 'summon', 'beam',
+    [{ kind: 'recall' }]),
+  def('summoner_tailwind', 'Tailwind', 'neutral', 12, 2, 0, 4, 'any', false, 'cross1', 3, 1, 'any', 'heal',
+    [buff('mp', 2, 2, 'summon'), { kind: 'buff', stat: 'mp', amount: 1, duration: 1, target: 'non_summon_ally', excludeSelf: true }]),
+  def('summoner_link', 'Link', 'neutral', 18, 2, 0, 5, 'any', false, 'single', 3, 1, 'summon', 'shield',
+    [{ kind: 'link', duration: 2 }]),
 
   // =========================================================================
   // 7. LYRA — Elementalist Mage (Fire / Water / Dark / Neutral)
@@ -618,12 +640,33 @@ const ALL_SPELLS: Spell[] = [
     [dmg(18, 'light')]),
   def('summon_beacon_pulse', 'Beacon Pulse', 'light', 1, 3, 0, 0, 'any', false, 'cross1', 0, 1, 'self', 'shield',
     [shd(16, 'ally'), cln(1, 'ally')]),
-  def('summon_sprite_bolt', 'Fey Spark', 'water', 1, 3, 1, 4, 'any', true, 'single', 0, 2, 'enemy', 'beam',
-    [dmg(15, 'water')]),
-  def('summon_sprite_heal', 'Dew Whisper', 'water', 1, 3, 1, 4, 'any', false, 'single', 1, 1, 'ally', 'heal',
-    [heal(14, 'water', 'ally')]),
-  def('summon_golem_bash', 'Root Slam', 'earth', 1, 3, 1, 1, 'any', true, 'single', 0, 2, 'enemy', 'slash',
-    [dmg(18, 'earth')]),
+  // Water Summons
+  def('summon_sprite_dewdrop', 'Dewdrop', 'water', 1, 3, 1, 5, 'any', false, 'single', 1, 1, 'ally', 'heal',
+    [heal(15, 'water', 'ally')]),
+  def('summon_sprite_dart', 'Water Dart', 'water', 1, 3, 1, 5, 'any', true, 'single', 0, 2, 'enemy', 'beam',
+    [dmg(14, 'water')]),
+  def('summon_naiad_bloomwave', 'Bloomwave', 'water', 1, 3, 1, 5, 'any', false, 'cross1', 1, 1, 'any', 'heal',
+    [heal(13, 'water', 'ally'), dmg(11, 'water', 'enemy')]),
+  def('summon_naiad_grace', 'Sylvan Grace', 'water', 1, 2, 1, 5, 'any', false, 'single', 2, 1, 'ally', 'heal',
+    [buff('mp', 1, 1, 'ally'), buff('flee', 15, 1, 'ally')]),
+  // Earth Summons
+  def('summon_golem_tug', 'Gravitational Tug', 'earth', 1, 2, 2, 5, 'linear', true, 'single', 1, 1, 'enemy', 'beam',
+    [pull(4), dmg(6, 'earth')]),
+  def('summon_golem_slam', 'Heavy Slam', 'earth', 1, 3, 1, 1, 'any', true, 'single', 0, 2, 'enemy', 'slash',
+    [dmg(16, 'earth'), st('mp_drain', 1, 1)]),
+  def('summon_tree_grasp', 'Grasp of Roots', 'earth', 1, 3, 1, 4, 'any', false, 'cross1', 1, 1, 'any', 'beam',
+    [pull(2), dmg(8, 'earth')]),
+  def('summon_tree_slam', 'Timber Slam', 'earth', 1, 3, 1, 1, 'any', true, 'single', 0, 2, 'enemy', 'slash',
+    [dmg(15, 'earth'), st('mp_drain', 2, 1)]),
+  // Dark Summons
+  def('summon_imp_backlash', 'Backlash', 'dark', 1, 3, 1, 3, 'linear', true, 'single', 1, 1, 'enemy', 'leap',
+    [{ kind: 'jump_behind', target: 'enemy' }, { kind: 'damage', amount: 15, element: 'dark', target: 'enemy', bonusBackstabPct: 25 }]),
+  def('summon_imp_coup', 'Coup de Grâce', 'dark', 1, 3, 1, 1, 'any', true, 'single', 1, 1, 'enemy', 'slash',
+    [dmg(17, 'dark')], { guaranteedCritIf: ['backstab'], critMultOnKill: 0.25 }),
+  def('summon_dragon_breath', 'Cinder Breath', 'dark', 1, 3, 1, 4, 'any', false, 'circle1', 1, 1, 'any', 'shockwave',
+    [dmg(13, 'dark')]),
+  def('summon_dragon_fang', 'Venom Fang', 'dark', 1, 3, 1, 4, 'any', true, 'single', 0, 2, 'enemy', 'beam',
+    [dmg(11, 'dark'), st('poison', 8, 2, 'enemy', 'dark')], { maxCastsPerTarget: 1 }),
 
   // =========================================================================
   // 9. NYX — Assassin (Dark / Earth / Wind / Neutral)
@@ -992,6 +1035,7 @@ export const MAX_SPELL_RANK = 3;
 
 export function getRank3PerkLabel(spell: Spell): string {
   if (spell.rank3Aoe) return 'AoE → Circle 2';
+  if (spell.effects.some((e) => e.kind === 'summon')) return '+1 Summon AP';
   if (spell.cooldown >= 2) return '-1 CD';
   if (spell.maxRange >= 2 && spell.rangeModifiable !== false) return '+1 Range';
   if (spell.effects.some((e) => e.kind === 'push' || e.kind === 'pull')) return '+1 Push/Pull';
@@ -1021,7 +1065,11 @@ export function getScaledSpell(spellId: string, rank = 1): Spell | undefined {
       };
     }
     if (eff.kind === 'summon') {
-      return { ...eff, maxHp: Math.round(eff.maxHp * mult) };
+      return {
+        ...eff,
+        maxHp: Math.round(eff.maxHp * mult),
+        ap: perk === '+1 Summon AP' ? eff.ap + 1 : eff.ap,
+      };
     }
     if (eff.kind === 'buff') {
       return {

@@ -54,7 +54,17 @@ export function drawGroundZones(g: Graphics, state: CombatState, iso: IsoConfig,
     if (!u.alive || !u.activeAura || u.activeAura.turnsLeft <= 0) continue;
     const aura = u.activeAura;
     const col =
-      aura.kind === 'protection' ? 0x3b82f6 : aura.kind === 'dread' ? 0xa855f7 : 0x10b981;
+      aura.kind === 'protection'
+        ? 0x3b82f6
+        : aura.kind === 'dread'
+          ? 0xa855f7
+          : aura.kind === 'overgrowth'
+            ? 0x65a30d
+            : aura.kind === 'tidal_renewal'
+              ? 0x0ea5e9
+              : aura.kind === 'draconic_fervor'
+                ? 0xc026d3
+                : 0x10b981;
     const pulse = 0.14 + Math.sin(time * 3.2) * 0.04;
     for (let dy = -aura.radius; dy <= aura.radius; dy++) {
       for (let dx = -aura.radius; dx <= aura.radius; dx++) {

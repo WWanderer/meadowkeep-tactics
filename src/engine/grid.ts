@@ -262,6 +262,13 @@ export function getAoECells(
       raw.push(targetPos);
       for (const d of CARDINAL_DIRS) raw.push({ x: targetPos.x + d.x, y: targetPos.y + d.y });
       break;
+    case 'cross2':
+      raw.push(targetPos);
+      for (const d of CARDINAL_DIRS) {
+        raw.push({ x: targetPos.x + d.x, y: targetPos.y + d.y });
+        raw.push({ x: targetPos.x + d.x * 2, y: targetPos.y + d.y * 2 });
+      }
+      break;
     case 'ring1':
       for (const d of CARDINAL_DIRS) raw.push({ x: targetPos.x + d.x, y: targetPos.y + d.y });
       break;

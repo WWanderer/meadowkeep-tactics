@@ -41,6 +41,8 @@ export function mergeItemStats(target: ItemStats, add: ItemStats): void {
   if (add.mp) target.mp = (target.mp ?? 0) + add.mp;
   if (add.initiative) target.initiative = (target.initiative ?? 0) + add.initiative;
   if (add.guile) target.guile = (target.guile ?? 0) + add.guile;
+  if (add.tackle) target.tackle = (target.tackle ?? 0) + add.tackle;
+  if (add.flee) target.flee = (target.flee ?? 0) + add.flee;
   if (add.rangeBonus) target.rangeBonus = (target.rangeBonus ?? 0) + add.rangeBonus;
   if (add.critChance) target.critChance = (target.critChance ?? 0) + add.critChance;
   if (add.critMult) target.critMult = (target.critMult ?? 0) + add.critMult;
@@ -165,7 +167,7 @@ export function getSpentCharacteristicPoints(hero: Hero): number {
   const a = hero.charPointsAlloc;
   if (!a) return 0;
   const elemCost = ELEMENT_ORDER.reduce((sum, el) => sum + getElemPointsSpent(a.elem[el] ?? 0), 0);
-  return a.vit + a.guile * 2 + elemCost;
+  return a.vit + a.guile * 2 + (a.tackle ?? 0) * 2 + (a.flee ?? 0) * 2 + elemCost;
 }
 
 export function getTotalCharacteristicPoints(level: number): number {
@@ -178,10 +180,12 @@ export function getAvailableCharacteristicPoints(hero: Hero): number {
 
 export function investCharacteristic(
   hero: Hero,
-  stat: 'vit' | 'guile' | ElementId,
+  stat: 'vit' | 'guile' | 'tackle' | 'flee' | ElementId,
   amount = 1,
 ): number {
   const alloc = (hero.charPointsAlloc ??= emptyCharacteristicAlloc());
+  alloc.tackle ??= 0;
+  alloc.flee ??= 0;
   let gained = 0;
   for (let i = 0; i < amount; i++) {
     const avail = getAvailableCharacteristicPoints(hero);
@@ -189,9 +193,9 @@ export function investCharacteristic(
       if (avail < 1) break;
       alloc.vit += 1;
       gained += 1;
-    } else if (stat === 'guile') {
+    } else if (stat === 'guile' || stat === 'tackle' || stat === 'flee') {
       if (avail < 2) break;
-      alloc.guile += 1;
+      alloc[stat] += 1;
       gained += 1;
     } else {
       const cur = alloc.elem[stat] ?? 0;
@@ -320,6 +324,8 @@ function applyItemStatsToBlock(stats: StatBlock, src: ItemStats): void {
   if (src.rangeBonus) stats.range += src.rangeBonus;
   if (src.initiative) stats.initiative += src.initiative;
   if (src.guile) stats.guile += src.guile;
+  if (src.tackle) stats.tackle = (stats.tackle ?? 0) + src.tackle;
+  if (src.flee) stats.flee = (stats.flee ?? 0) + src.flee;
   if (src.critChance) stats.critChance = (stats.critChance ?? 5) + src.critChance;
   if (src.critMult) stats.critMult = (stats.critMult ?? 1.5) + src.critMult;
   if (src.allElem) {
@@ -357,6 +363,8 @@ export function getEffectiveStats(hero: Hero, blessings: Blessing[] = []): StatB
     range: hero.baseStats.range ?? 0,
     initiative: hero.baseStats.initiative + lvlBonus * 2,
     guile: (hero.baseStats.guile ?? 0) + (alloc?.guile ?? 0),
+    tackle: (hero.baseStats.tackle ?? 0) + (alloc?.tackle ?? 0),
+    flee: (hero.baseStats.flee ?? 0) + (alloc?.flee ?? 0),
     critChance: hero.baseStats.critChance ?? 5,
     critMult: hero.baseStats.critMult ?? 1.5,
     elem,

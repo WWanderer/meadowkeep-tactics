@@ -29,8 +29,10 @@ import {
   getBerserkerPassive,
   getEffectiveCritChance,
   getEffectiveCritMult,
+  getEffectiveFlee,
   getEffectiveGuile,
   getEffectiveRes,
+  getEffectiveTackle,
   isHeavyLocker,
   PLAYER_RES_CAP,
   statusLabel,
@@ -113,7 +115,7 @@ export interface HudCallbacks {
   onCraftRecipe: (itemId: string, qty?: number) => void;
   onUpgradeSpell: (heroId: string, spellId: string) => void;
   onRespecSpells: (heroId: string) => void;
-  onInvestChar: (heroId: string, stat: 'vit' | 'guile' | ElementId, amount: number) => void;
+  onInvestChar: (heroId: string, stat: 'vit' | 'guile' | 'tackle' | 'flee' | ElementId, amount: number) => void;
   onRespecChars: (heroId: string) => void;
   onReorderSpellBar: (heroId: string, newOrder: string[]) => void;
   onToggleRosterHero: (heroId: string) => void;
@@ -522,7 +524,7 @@ export class HudView {
       <div class="hc-top-row">
         <div class="hc-stats">
           <div class="hc-hp">❤ ${unit.hp}/${unit.maxHp} ${shieldHtml}</div>
-          <div class="hc-res-inline">⚡ ${unit.ap} &nbsp; 🥾 ${unit.mp} &nbsp; 🎭 ${getEffectiveGuile(unit)}${heavyTag}</div>
+          <div class="hc-res-inline">⚡ ${unit.ap} &nbsp; 🥾 ${unit.mp} &nbsp; 🎭 ${getEffectiveGuile(unit)} &nbsp; 🪝 ${getEffectiveTackle(unit)} &nbsp; 💨 ${getEffectiveFlee(unit)}${heavyTag}</div>
         </div>
         <canvas id="hc-portrait" class="hc-portrait" width="44" height="44"></canvas>
       </div>
@@ -1147,7 +1149,7 @@ export class HudView {
       const availPts = getAvailableCharacteristicPoints(hero);
       const totalPts = getTotalCharacteristicPoints(hero.level);
       const spentPts = getSpentCharacteristicPoints(hero);
-      const alloc = hero.charPointsAlloc ?? { vit: 0, guile: 0, elem: { earth: 0, wind: 0, fire: 0, water: 0, light: 0, dark: 0 } };
+      const alloc = hero.charPointsAlloc ?? { vit: 0, guile: 0, tackle: 0, flee: 0, elem: { earth: 0, wind: 0, fire: 0, water: 0, light: 0, dark: 0 } };
 
       const elemRows = ELEMENT_ORDER.map((el) => {
         const meta = ELEMENTS[el];
@@ -1214,6 +1216,28 @@ export class HudView {
                 <button class="char-invest-btn" data-stat="guile" data-amt="1" ${!inCombat && availPts >= 2 ? '' : 'disabled'}>+1</button>
                 <button class="char-invest-btn" data-stat="guile" data-amt="5" ${!inCombat && availPts >= 2 ? '' : 'disabled'}>+5</button>
                 <button class="char-invest-btn primary" data-stat="guile" data-amt="142" ${!inCombat && availPts >= 2 ? '' : 'disabled'}>Max</button>
+              </div>
+            </div>
+            <div class="item-row char-alloc-row">
+              <div>
+                <strong>🪝 Tackle (+1 / 2pt)</strong>
+                <div class="muted" style="font-size:11px;">Invested: +${alloc.tackle ?? 0} • Total Tackle: <strong>${stats.tackle ?? 0}</strong></div>
+              </div>
+              <div style="display:flex;gap:4px;">
+                <button class="char-invest-btn" data-stat="tackle" data-amt="1" ${!inCombat && availPts >= 2 ? '' : 'disabled'}>+1</button>
+                <button class="char-invest-btn" data-stat="tackle" data-amt="5" ${!inCombat && availPts >= 2 ? '' : 'disabled'}>+5</button>
+                <button class="char-invest-btn primary" data-stat="tackle" data-amt="142" ${!inCombat && availPts >= 2 ? '' : 'disabled'}>Max</button>
+              </div>
+            </div>
+            <div class="item-row char-alloc-row">
+              <div>
+                <strong>💨 Flee (+1 / 2pt)</strong>
+                <div class="muted" style="font-size:11px;">Invested: +${alloc.flee ?? 0} • Total Flee: <strong>${stats.flee ?? 0}</strong></div>
+              </div>
+              <div style="display:flex;gap:4px;">
+                <button class="char-invest-btn" data-stat="flee" data-amt="1" ${!inCombat && availPts >= 2 ? '' : 'disabled'}>+1</button>
+                <button class="char-invest-btn" data-stat="flee" data-amt="5" ${!inCombat && availPts >= 2 ? '' : 'disabled'}>+5</button>
+                <button class="char-invest-btn primary" data-stat="flee" data-amt="142" ${!inCombat && availPts >= 2 ? '' : 'disabled'}>Max</button>
               </div>
             </div>
             <h4 style="margin-top:10px;">Elemental Resistances (Cap 50%)</h4>
@@ -1319,6 +1343,8 @@ export class HudView {
                 <div>⚡ AP: <strong>${stats.ap}</strong></div>
                 <div>🥾 MP: <strong>${stats.mp}</strong></div>
                 <div>🎭 Guile: <strong>${stats.guile}</strong></div>
+                <div>🪝 Tackle: <strong>${stats.tackle ?? 0}</strong></div>
+                <div>💨 Flee: <strong>${stats.flee ?? 0}</strong></div>
                 <div>⏱ Init: <strong>${stats.initiative}</strong></div>
                 <div>🎯 Rng: <strong>+${stats.range}</strong></div>
               </div>
@@ -1528,7 +1554,7 @@ export class HudView {
     });
     this.modalEl.querySelectorAll<HTMLButtonElement>('.char-invest-btn').forEach((b) => {
       b.addEventListener('click', () => {
-        this.cb.onInvestChar(hero.id, b.dataset.stat as 'vit' | 'guile' | ElementId, Number(b.dataset.amt));
+        this.cb.onInvestChar(hero.id, b.dataset.stat as 'vit' | 'guile' | 'tackle' | 'flee' | ElementId, Number(b.dataset.amt));
         this.openPartyModal(save, undefined, inCombat);
       });
     });
@@ -1932,6 +1958,49 @@ export class HudView {
         ? `Max Rank (${MAX_SPELL_RANK}/${MAX_SPELL_RANK})`
         : `Upgrade to Rank ${curRank + 1} (1 SP)`;
 
+    const summonEff = preview.effects.find((e) => e.kind === 'summon');
+    let summonKitHtml = '';
+    if (summonEff && summonEff.kind === 'summon') {
+      const auraDesc = summonEff.passiveAura
+        ? summonEff.passiveAura.kind === 'overgrowth'
+          ? `Overgrowth (Circle ${summonEff.passiveAura.radius}): -${summonEff.passiveAura.value} Guile to enemies inside`
+          : summonEff.passiveAura.kind === 'tidal_renewal'
+            ? `Tidal Renewal (Circle ${summonEff.passiveAura.radius}): allies ending turn inside restore ${summonEff.passiveAura.value}% missing HP`
+            : summonEff.passiveAura.kind === 'draconic_fervor'
+              ? `Draconic Fervor (Circle ${summonEff.passiveAura.radius}): allies inside gain +${summonEff.passiveAura.value}% All Elem`
+              : `${summonEff.passiveAura.kind} (Circle ${summonEff.passiveAura.radius})`
+        : '';
+      const subChips = summonEff.spellIds
+        .map((subId) => {
+          const sub = getScaledSpell(subId, previewRank);
+          if (!sub) return '';
+          const subEl = sub.element === 'neutral' ? NEUTRAL_META : ELEMENTS[sub.element];
+          const subIcon = getSpellIconSvg(sub.id, sub.element, sub.effects);
+          return `
+            <div class="summon-subspell-chip" style="border-color:${subEl.color}66">
+              <span class="summon-subspell-icon">${subIcon}</span>
+              <span><strong>${escapeHtml(sub.name)}</strong> <span class="muted">${sub.apCost} AP</span></span>
+              ${buildDofusSpellTooltip(sub, previewRank, '', undefined, subIcon, subEl.color)}
+            </div>
+          `;
+        })
+        .join('');
+      summonKitHtml = `
+        <div class="craft-section-label">Summon Kit — ${escapeHtml(summonEff.name)}</div>
+        <div class="summon-kit-box">
+          <div class="summon-stats-row">
+            <span>❤ ${summonEff.maxHp} (+45% HP)</span>
+            <span>⚡ ${summonEff.ap} AP</span>
+            <span>🥾 ${summonEff.mp} MP</span>
+            <span>🪝 ${summonEff.baseTackle ?? 10}</span>
+            <span>💨 ${summonEff.baseFlee ?? 10}</span>
+          </div>
+          ${auraDesc ? `<div class="summon-aura-row">🌀 ${escapeHtml(auraDesc)}</div>` : ''}
+          <div class="summon-subspell-list">${subChips}</div>
+        </div>
+      `;
+    }
+
     return `
       <div class="spell-detail-topbar">
         <span class="muted">Preview Rank:</span>
@@ -1975,6 +2044,7 @@ export class HudView {
             <div class="char-row"><span>R3 Perk</span><strong class="${previewRank >= 3 || curRank >= 3 ? 'ing-ok' : ''}">${escapeHtml(perkLabel)}</strong></div>
           </div>
         </div>
+        ${summonKitHtml}
       </div>
       <button type="button" id="btn-upgrade-selected-spell" class="primary forge-submit-btn" ${canUpgrade ? '' : 'disabled'}>
         ${upgradeLabel}
@@ -2720,17 +2790,17 @@ function buildDofusSpellTooltip(
   s: Spell,
   rank: number,
   hotkey: string,
-  caster: CombatUnit,
+  caster: CombatUnit | undefined,
   iconSvg: string,
   accent: string,
 ): string {
-  const maxR = s.maxRange + (s.maxRange > 1 && s.rangeModifiable !== false ? caster.rangeBonus : 0);
+  const maxR = s.maxRange + (s.maxRange > 1 && s.rangeModifiable !== false ? (caster?.rangeBonus ?? 0) : 0);
   const rangeStr = s.minRange === s.maxRange ? `${s.maxRange}` : `${s.minRange} - ${maxR}`;
   const modLabel = s.maxRange > 1 && s.rangeModifiable !== false ? ' (modifiable)' : '';
   const typeLabel = s.rangeType !== 'any' ? ` • ${s.rangeType}` : '';
   const losLabel = s.requiresLoS ? '<span class="dc-los ok">👁</span>' : '<span class="dc-los no">No LoS</span>';
-  const critChance = getEffectiveCritChance(caster);
-  const critMult = getEffectiveCritMult(caster) + (s.critBonusMult ?? 0);
+  const critChance = caster ? getEffectiveCritChance(caster) : 5;
+  const critMult = (caster ? getEffectiveCritMult(caster) : 1.5) + (s.critBonusMult ?? 0);
   const hasGuarCrit = Boolean(s.guaranteedCritIf && s.guaranteedCritIf.length > 0);
   const critExtra = hasGuarCrit ? ' <span class="crit-inline">(auto*)</span>' : '';
   const effectsHtml = renderSpellEffectsHtml(describeSpellEffects(s, { critMult }), 'tooltip');

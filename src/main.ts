@@ -2,7 +2,7 @@ import { SoundEngine } from './audio.ts';
 import { pickMysteryEvent } from './data/events.ts';
 import { HUB_MAPS } from './data/hubMaps.ts';
 import { CRAFTING_RECIPES, rollLootItem } from './data/items.ts';
-import { getScaledSpell, SPELLS } from './data/spells.ts';
+import { getScaledSpell, getUnitSpell, SPELLS } from './data/spells.ts';
 import { chooseNextAlliedSummonAction, chooseNextEnemyAction } from './engine/ai.ts';
 import {
   castSpell,
@@ -11,6 +11,8 @@ import {
   getEnemyThreatCells,
   getReachableCellsForUnit,
   getUnitAt,
+  isValidTransposeFirstTarget,
+  isValidTransposeSecondTarget,
   moveUnit,
   placeOrSwapUnitInPrep,
   previewSpellEffect,
@@ -135,6 +137,7 @@ class GameApp {
   private trainingConfig: TrainingConfig = { ...DEFAULT_TRAINING_CONFIG };
 
   private selectedSpellId: string | null = null;
+  private transposeFirstPos: GridPos | null = null;
   private selectedPrepHeroId: string | null = null;
   private hoveredTimelineUnitId: string | null = null;
   private hoveredBoardUnitId: string | null = null;
@@ -279,6 +282,7 @@ class GameApp {
       onSelectSpell: (spellId) => {
         this.sound.play('click');
         this.selectedSpellId = spellId;
+        this.transposeFirstPos = null;
         this.refreshHud();
       },
       onHoverTimelineUnit: (unitId) => {
@@ -571,6 +575,7 @@ class GameApp {
       }
       if (e.key === 'Escape') {
         this.selectedSpellId = null;
+        this.transposeFirstPos = null;
         this.refreshHud();
         return;
       }
@@ -1023,13 +1028,49 @@ class GameApp {
 
     // Spell cast
     if (this.selectedSpellId) {
+      const selSpell = getUnitSpell(active, this.selectedSpellId);
+      if (selSpell?.effects.some((e) => e.kind === 'transpose')) {
+        const clickedUnit = getUnitAt(state, cell);
+        if (!this.transposeFirstPos) {
+          if (isValidTransposeFirstTarget(active, clickedUnit)) {
+            this.transposeFirstPos = { ...cell };
+            this.sound.play('click');
+            this.hud.showToast('Select second unit to swap');
+          } else {
+            this.hud.showToast('Select your summon or self');
+          }
+          return;
+        }
+        if (samePos(this.transposeFirstPos, cell)) {
+          this.transposeFirstPos = null;
+          this.refreshHud();
+          return;
+        }
+        const firstUnit = getUnitAt(state, this.transposeFirstPos);
+        if (!firstUnit || !isValidTransposeSecondTarget(active, firstUnit, clickedUnit)) {
+          this.hud.showToast('Select another owned summon or self');
+          return;
+        }
+        const res = castSpell(state, active.id, this.selectedSpellId, this.transposeFirstPos, cell);
+        if (res.ok) {
+          this.processCombatEvents(res.events);
+          this.selectedSpellId = null;
+          this.transposeFirstPos = null;
+          this.handleAfterPlayerAction();
+        } else if (res.reason) {
+          this.hud.showToast(res.reason);
+        }
+        return;
+      }
       const res = castSpell(state, active.id, this.selectedSpellId, cell);
       if (res.ok) {
         this.processCombatEvents(res.events);
         this.selectedSpellId = null;
+        this.transposeFirstPos = null;
         this.handleAfterPlayerAction();
       } else if (res.reason === 'Out of range') {
         this.selectedSpellId = null;
+        this.transposeFirstPos = null;
         this.refreshHud();
       } else if (res.reason) {
         this.hud.showToast(res.reason);

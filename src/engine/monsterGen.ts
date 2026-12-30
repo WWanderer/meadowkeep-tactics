@@ -217,6 +217,8 @@ export function generateProceduralMonster(opts: ProceduralMonsterOptions): Comba
   const guile = Math.round(
     (isBoss ? 14 : arch.baseGuile) + (partyLevel - 1) * guileGrowth,
   );
+  const tackle = Math.round((isBoss ? 22 : (arch.baseTackle ?? 8)) + (partyLevel - 1) * (arch.heavyLocker || isBoss ? 1.2 : 0.6));
+  const flee = Math.round((isBoss ? 12 : (arch.baseFlee ?? 8)) + (partyLevel - 1) * (arch.mobile ? 1.2 : 0.6));
 
   return {
     id: `enemy_${opts.archetypeId}_${opts.index}`,
@@ -248,6 +250,8 @@ export function generateProceduralMonster(opts: ProceduralMonsterOptions): Comba
     elem,
     res,
     guile,
+    tackle,
+    flee,
     bestElement: element,
     initiative,
     rangeBonus: 0,

@@ -443,8 +443,8 @@ describe('Design Doc 02: 9 non-rectangular procedural arenas', () => {
   });
 });
 
-describe('Playtest fixes: summon adaptive element & rebalance', () => {
-  it('adapts Vesper sprite spells to bestElement, grants +15% res (capped), and applies new CDs/HP', () => {
+describe('Playtest fixes: summon elemental scaling & rebalance', () => {
+  it('keeps Vesper elemental sprite fixed to water, grants +15% res (capped), and applies new CDs/HP', () => {
     expect(SPELLS.artificer_deploy_turret.cooldown).toBe(4);
     expect(SPELLS.artificer_deploy_beacon.cooldown).toBe(5);
     expect(SPELLS.summoner_summon_sprite.cooldown).toBe(4);
@@ -472,8 +472,8 @@ describe('Playtest fixes: summon adaptive element & rebalance', () => {
     const res = castSpell(state, vUnit.id, 'summoner_summon_sprite', { x: 5, y: 4 });
     expect(res.ok).toBe(true);
     const sprite = state.units.find((u) => u.isSummon && u.ownerUnitId === vUnit.id)!;
-    expect(sprite.bestElement).toBe('dark');
-    expect(getUnitSpell(sprite, 'summon_sprite_bolt')?.element).toBe('dark');
+    expect(sprite.bestElement).toBe('water');
+    expect(getUnitSpell(sprite, 'summon_sprite_dart')?.element).toBe('water');
     expect(sprite.res.fire).toBe(25); // 10 + 15
     expect(sprite.res.dark).toBe(PLAYER_RES_CAP); // capped at 50
     expect(sprite.maxHp).toBe(60 + Math.round(vUnit.maxHp * 0.45));

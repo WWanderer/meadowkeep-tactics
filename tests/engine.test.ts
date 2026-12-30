@@ -420,9 +420,17 @@ describe('Task 3: monsters, grade variance, AI & 52 items', () => {
     const enemy = state.units.find((u) => u.team === 'enemy')!;
     parkOtherUnits(state, [brawler.id, enemy.id]);
     brawler.pos = { x: 4, y: 4 };
+    brawler.tackle = 10;
+    brawler.flee = 10;
+    brawler.ap = 6;
+    brawler.mp = 4;
     enemy.pos = { x: 5, y: 4 };
+    enemy.tackle = 10;
+    enemy.flee = 10;
+    enemy.heavyLocker = false;
     startCombat(state);
-    expect(getLockPenalty(state, brawler)).toEqual({ mpTax: 1, apTax: 1, lockedByHeavy: false });
+    // Dofus ratio: (10+2)/(2*(10+2)) = 0.5 -> loses ceil(0.5*mp)=2 MP, ceil(0.5*ap)=3 AP
+    expect(getLockPenalty(state, brawler)).toEqual({ mpTax: 2, apTax: 3, lockedByHeavy: false });
 
     state.activeIndex = state.turnOrder.indexOf(brawler.id);
     brawler.ap = 6;
@@ -551,13 +559,25 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     expect(berserker.ap).toBe(4); // only 2 AP spell cost, no lock tax
 
     enemy.pos = { x: 7, y: 8 };
-    expect(getLockPenalty(state, enemy)).toEqual({ mpTax: 2, apTax: 2, lockedByHeavy: true });
+    enemy.flee = 10;
+    enemy.ap = 6;
+    enemy.mp = 4;
+    paladin.tackle = 10;
+    // Paladin is heavyLocker (+15 tackle -> 25 effective): ratio = (10+2)/(2*(25+2)) = 12/54
+    const expectedRatio = 12 / 54;
+    const expectedMpTax = Math.ceil((1 - expectedRatio) * 4);
+    const expectedApTax = Math.ceil((1 - expectedRatio) * 6);
+    expect(getLockPenalty(state, enemy)).toEqual({ mpTax: expectedMpTax, apTax: expectedApTax, lockedByHeavy: true });
     state.activeIndex = state.turnOrder.indexOf(enemy.id);
     enemy.ap = 6;
     enemy.mp = 4;
+    enemy.flee = 30; // partial escape so enemy can still move 1 tile
+    const partialLock = getLockPenalty(state, enemy);
+    expect(partialLock.lockedByHeavy).toBe(true);
+    expect(partialLock.mpTax).toBeLessThan(enemy.mp);
     expect(moveUnit(state, enemy.id, { x: 6, y: 8 }).ok).toBe(true);
-    expect(enemy.ap).toBe(4);
-    expect(enemy.mp).toBe(1);
+    expect(enemy.ap).toBe(6 - partialLock.apTax);
+    expect(enemy.mp).toBe(4 - partialLock.mpTax - 1);
   });
 
   it('triggers Traps on push and Glyphs at turn start with friendly fire ON', () => {

@@ -119,6 +119,8 @@ export function createHeroUnit(
     elem: { ...stats.elem },
     res: { ...stats.res },
     guile: stats.guile,
+    tackle: stats.tackle ?? 0,
+    flee: stats.flee ?? 0,
     critChance: stats.critChance ?? 5,
     critMult: stats.critMult ?? 1.5,
     facing: { x: 1, y: 0 },

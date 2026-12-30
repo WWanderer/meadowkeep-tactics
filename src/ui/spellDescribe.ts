@@ -33,6 +33,7 @@ function stripDigits(s: string): string {
 
 export function formatAoELabel(aoe: AoEShape): string {
   if (aoe === 'cross1') return 'Cross (1)';
+  if (aoe === 'cross2') return 'Cross (2)';
   if (aoe === 'circle1') return 'Circle (1)';
   if (aoe === 'circle2') return 'Circle (2)';
   if (aoe === 'line2') return 'Line (2)';
@@ -49,6 +50,9 @@ export function formatStatusEffectText(status: StatusKind, value: number, elemen
     return `${elTxt}Poison (${value}/t, mitigated by Res%)`;
   }
   if (status === 'vulnerable') return `Vulnerable (+${value}% post-res & collision dmg)`;
+  if (status === 'fortify') return `Fortify (-${value}% final dmg taken)`;
+  if (status === 'leashed') return 'Leashed (prioritized by owner summons)';
+  if (status === 'linked') return 'Linked (splits raw damage 50/50)';
   if (status === 'ap_drain') return `-${value} AP (Guile contested)`;
   if (status === 'mp_drain') return `-${value} MP (Guile contested)`;
   if (status === 'taunt') return 'Taunted (enemies prioritize caster)';
@@ -64,6 +68,8 @@ function buffStatName(stat: BuffStat): string {
   if (stat === 'ap') return 'AP';
   if (stat === 'mp') return 'MP';
   if (stat === 'guile') return 'Guile';
+  if (stat === 'tackle') return 'Tackle';
+  if (stat === 'flee') return 'Flee';
   if (stat === 'range') return 'Range';
   if (stat === 'all_elem') return 'all elemental damage';
   if (stat === 'all_res') return 'all resistances';
@@ -85,6 +91,9 @@ function statusProseName(status: StatusKind, element?: ElementId, escalating?: b
     return escalating ? `escalating ${el}poison` : `${el}poison`;
   }
   if (status === 'vulnerable') return 'vulnerability';
+  if (status === 'fortify') return 'fortification';
+  if (status === 'leashed') return 'leash mark';
+  if (status === 'linked') return 'damage link';
   if (status === 'ap_drain') return 'AP drain';
   if (status === 'mp_drain') return 'MP drain';
   if (status === 'taunt') return 'taunt';
@@ -150,10 +159,22 @@ function describeEffectProse(e: SpellEffect): string {
       if (e.bonusPerCharge) mods.push('scaled by Arcane Charges');
       if (e.bonusPerMissingHpPct) mods.push('scaled by missing HP');
       const tail = mods.length > 0 ? ` ${mods.join(', ')}` : '';
-      return `grants shield to ${targetPhrase(e.target)}${tail}`;
+      const who = e.excludeSelf ? `other ${targetPhrase(e.target)}` : targetPhrase(e.target);
+      return `grants shield to ${who}${tail}`;
     }
     case 'activate_aura': {
-      const auraName = e.auraKind === 'protection' ? 'Protection' : e.auraKind === 'dread' ? 'Dread' : 'Sanctuary';
+      const auraName =
+        e.auraKind === 'protection'
+          ? 'Protection'
+          : e.auraKind === 'dread'
+            ? 'Dread'
+            : e.auraKind === 'overgrowth'
+              ? 'Overgrowth'
+              : e.auraKind === 'tidal_renewal'
+                ? 'Tidal Renewal'
+                : e.auraKind === 'draconic_fervor'
+                  ? 'Draconic Fervor'
+                  : 'Sanctuary';
       return `activates a moving ${auraName} aura`;
     }
     case 'cleanse':
@@ -179,6 +200,14 @@ function describeEffectProse(e: SpellEffect): string {
     }
     case 'swap':
       return `swaps positions with ${targetPhrase(e.target)}`;
+    case 'transpose':
+      return 'swaps owned summons or a summon with the caster';
+    case 'recall':
+      return 'destroys an owned summon to refund half its remaining cooldown (or half AP cost)';
+    case 'leash':
+      return 'marks a unit so owner summons prioritize it';
+    case 'link':
+      return 'splits raw damage evenly between caster and linked summon';
     case 'jump_behind':
       return e.grappleDuration
         ? 'jumps behind an enemy and grapples both units'
@@ -515,6 +544,38 @@ export function describeSpellEffects(
           kind: 'effect',
           icon: '🔄',
           html: `Swaps positions with target (${e.target})`,
+          aoeLabel,
+        });
+        break;
+      case 'transpose':
+        lines.push({
+          kind: 'effect',
+          icon: '🔄',
+          html: 'Select 2 owned summons (or 1 summon and self) to <strong>swap positions</strong>',
+          aoeLabel,
+        });
+        break;
+      case 'recall':
+        lines.push({
+          kind: 'effect',
+          icon: '↩️',
+          html: 'Destroys own summon; refunds <strong>half remaining CD</strong> (or half AP cost if 0t)',
+          aoeLabel,
+        });
+        break;
+      case 'leash':
+        lines.push({
+          kind: 'effect',
+          icon: '🎯',
+          html: `Marks target for <strong>${e.duration}t</strong> (summons prioritize it)`,
+          aoeLabel,
+        });
+        break;
+      case 'link':
+        lines.push({
+          kind: 'effect',
+          icon: '🔗',
+          html: `Links summon for <strong>${e.duration}t</strong> (raw dmg split 50/50)`,
           aoeLabel,
         });
         break;

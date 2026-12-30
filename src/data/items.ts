@@ -130,7 +130,7 @@ export const ITEM_TEMPLATES: GearItemTemplate[] = [
   { id: 'w_gobking_scepter', name: 'Gobking Scepter', slot: 'weapon', rarity: 'epic', price: 150, setId: 'gobking',
     statRanges: { elem: { earth: [19, 29], fire: [19, 29], light: [19, 29] }, ap: 1 } },
   { id: 'h_golden_helm', name: 'Royal Helm', slot: 'hat', rarity: 'epic', price: 135, setId: 'gobking',
-    statRanges: { maxHp: [30, 46], initiative: [9, 15], res: { earth: [7, 12], fire: [7, 12], light: [7, 12] } } },
+    statRanges: { maxHp: [30, 46], initiative: [9, 15], tackle: [6, 12], res: { earth: [7, 12], fire: [7, 12], light: [7, 12] } } },
   { id: 'c_gobking_cape', name: 'Royal Gobking Mantle', slot: 'cloak', rarity: 'epic', price: 145, setId: 'gobking',
     statRanges: { maxHp: [26, 42], elem: { earth: [14, 23], fire: [14, 23], light: [14, 23] }, res: { earth: [6, 10], fire: [6, 10], light: [6, 10] } } },
   { id: 't_gobking_signet', name: 'Gobking Signet', slot: 'trinket', rarity: 'epic', price: 140, setId: 'gobking',
@@ -151,9 +151,9 @@ export const ITEM_TEMPLATES: GearItemTemplate[] = [
   // =========================================================================
   // Weapons (8)
   { id: 'w_wood_gauntlet', name: 'Ash Gauntlets', slot: 'weapon', rarity: 'common', price: 30,
-    statRanges: { elem: { earth: [14, 22] }, maxHp: [6, 12] } },
+    statRanges: { elem: { earth: [14, 22] }, maxHp: [6, 12], tackle: [2, 5] } },
   { id: 'w_ash_bow', name: 'Meadow Bow', slot: 'weapon', rarity: 'common', price: 30,
-    statRanges: { elem: { wind: [14, 22] }, initiative: [4, 8] } },
+    statRanges: { elem: { wind: [14, 22] }, initiative: [4, 8], flee: [2, 5] } },
   { id: 'w_clover_wand', name: 'Clover Wand', slot: 'weapon', rarity: 'common', price: 30,
     statRanges: { elem: { light: [14, 22] }, maxHp: [5, 10] } },
   { id: 'w_ember_rod', name: 'Ember Rod', slot: 'weapon', rarity: 'common', price: 32,
@@ -193,13 +193,13 @@ export const ITEM_TEMPLATES: GearItemTemplate[] = [
   { id: 'c_dew_mantle', name: 'Dew Mantle', slot: 'cloak', rarity: 'common', price: 34,
     statRanges: { elem: { water: [10, 18] }, res: { water: [4, 7] }, maxHp: [8, 14] } },
   { id: 'c_wind_cloak', name: 'Windrunner Cloak', slot: 'cloak', rarity: 'rare', price: 82,
-    statRanges: { elem: { wind: [22, 34] }, mp: 1, initiative: [7, 13] } },
+    statRanges: { elem: { wind: [22, 34] }, mp: 1, initiative: [7, 13], flee: [5, 10] } },
   { id: 'c_dusk_drape', name: 'Dusk Drape', slot: 'cloak', rarity: 'rare', price: 78,
     statRanges: { elem: { dark: [17, 26], fire: [17, 26] }, res: { dark: [5, 10] } } },
   { id: 'c_halo_cape', name: 'Halo Cape', slot: 'cloak', rarity: 'rare', price: 78,
     statRanges: { elem: { light: [17, 26], earth: [17, 26] }, res: { light: [5, 10] } } },
   { id: 'c_guardian_mantle', name: 'Stone Mantle', slot: 'cloak', rarity: 'epic', price: 135,
-    statRanges: { maxHp: [28, 44], res: { earth: [10, 16], fire: [8, 14], dark: [7, 12] } } },
+    statRanges: { maxHp: [28, 44], tackle: [8, 14], res: { earth: [10, 16], fire: [8, 14], dark: [7, 12] } } },
   { id: 'c_tempest_shroud', name: 'Tempest Shroud', slot: 'cloak', rarity: 'epic', price: 145,
     statRanges: { elem: { wind: [28, 39], light: [28, 39] }, mp: 1, res: { wind: [7, 12] } } },
 
@@ -276,6 +276,8 @@ export function rollItemInstance(
   if (sr.rangeBonus) stats.rangeBonus = sr.rangeBonus;
   if (sr.initiative) stats.initiative = rollStat(sr.initiative, mode, rng);
   if (sr.guile) stats.guile = rollStat(sr.guile, mode, rng);
+  if (sr.tackle) stats.tackle = rollStat(sr.tackle, mode, rng);
+  if (sr.flee) stats.flee = rollStat(sr.flee, mode, rng);
   if (sr.allElem) stats.allElem = rollStat(sr.allElem, mode, rng);
   if (sr.allRes) stats.allRes = rollStat(sr.allRes, mode, rng);
   if (sr.elem) {
@@ -346,6 +348,8 @@ export function formatItemStats(stats: ItemStats): string {
     }
   }
   if (stats.guile) parts.push(`+${stats.guile} Guile`);
+  if (stats.tackle) parts.push(`+${stats.tackle} Tackle`);
+  if (stats.flee) parts.push(`+${stats.flee} Flee`);
   if (stats.initiative) parts.push(`+${stats.initiative} Init`);
   return parts.join(' · ') || 'No stats';
 }
@@ -375,6 +379,8 @@ export function formatItemStatRanges(sr: ItemStatRanges): string {
     }
   }
   if (sr.guile) parts.push(`+${formatStatRange(sr.guile)} Guile`);
+  if (sr.tackle) parts.push(`+${formatStatRange(sr.tackle)} Tackle`);
+  if (sr.flee) parts.push(`+${formatStatRange(sr.flee)} Flee`);
   if (sr.initiative) parts.push(`+${formatStatRange(sr.initiative)} Init`);
   return parts.join(' · ') || 'No stats';
 }

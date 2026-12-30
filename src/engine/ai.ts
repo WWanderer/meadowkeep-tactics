@@ -5,6 +5,7 @@ import {
   calcElementalHeal,
   canCastSpell,
   getActiveUnit,
+  getAuraElemBonus,
   getBestElement,
   getEffectiveElemPct,
   getEffectiveRes,
@@ -52,6 +53,13 @@ function chooseNextAiAction(
   const taunter = tauntStatus?.sourceUnitId
     ? visibleOpponents.find((o) => o.id === tauntStatus.sourceUnitId)
     : undefined;
+  const leashedUnit = unit.ownerUnitId
+    ? state.units.find(
+        (u) => u.alive && u.statuses.some((s) => s.kind === 'leashed' && s.turnsLeft > 0 && s.sourceUnitId === unit.ownerUnitId),
+      )
+    : undefined;
+  const leashEnemyId = leashedUnit && leashedUnit.team !== unit.team ? leashedUnit.id : undefined;
+  const leashAllyId = leashedUnit && leashedUnit.team === unit.team ? leashedUnit.id : undefined;
 
   let bestCast: { spellId: string; target: GridPos; score: number } | null = null;
   for (const spellId of unit.spellIds) {
@@ -66,7 +74,7 @@ function chooseNextAiAction(
       if (!rc.inLoS) continue;
       if (!canCastSpell(state, unit, spell, rc.pos).ok) continue;
 
-      const score = scoreSpellCast(state, unit, spellId, rc.pos, taunter?.id);
+      const score = scoreSpellCast(state, unit, spellId, rc.pos, taunter?.id, leashEnemyId, leashAllyId);
       if (score > 0 && (!bestCast || score > bestCast.score)) {
         bestCast = { spellId, target: rc.pos, score };
       }
@@ -81,7 +89,11 @@ function chooseNextAiAction(
     const { cells: reachable, lock } = getReachableCellsForUnit(state, unit);
     let bestMove: { pos: GridPos; score: number } | null = null;
     const origPos = { ...unit.pos };
-    const targetCoords = taunter ? [taunter.pos] : focusPositions;
+    const targetCoords = taunter
+      ? [taunter.pos]
+      : leashedUnit && (unit.preferredRange !== 'support' ? leashedUnit.team !== unit.team : leashedUnit.team === unit.team)
+        ? [leashedUnit.pos]
+        : focusPositions;
 
     for (const [, path] of reachable) {
       const dest = path[path.length - 1];
@@ -117,7 +129,7 @@ function chooseNextAiAction(
         for (const rc of rangeCells) {
           if (!rc.inLoS) continue;
           if (!canCastSpell(state, unit, spell, rc.pos).ok) continue;
-          const s = scoreSpellCast(state, unit, spellId, rc.pos, taunter?.id);
+          const s = scoreSpellCast(state, unit, spellId, rc.pos, taunter?.id, leashEnemyId, leashAllyId);
           if (s > castScore) castScore = s;
         }
       }
@@ -152,6 +164,8 @@ function scoreSpellCast(
   spellId: string,
   targetPos: GridPos,
   taunterId?: string,
+  leashEnemyId?: string,
+  leashAllyId?: string,
 ): number {
   const spell = getUnitSpell(caster, spellId);
   if (!spell) return 0;
@@ -174,11 +188,12 @@ function scoreSpellCast(
         }
         const est = calcElementalDamage(
           eff.amount,
-          getEffectiveElemPct(caster, eff.element),
+          getEffectiveElemPct(caster, eff.element) + getAuraElemBonus(state, caster),
           effRes,
           caster.damageBonusPct,
           hasStatus(u, 'vulnerable'),
           caster.vulnerableExtraPct ?? 0,
+          hasStatus(u, 'fortify'),
         );
         const missingRatio = 1 - u.hp / Math.max(1, u.maxHp);
         score += est + missingRatio * 25;
@@ -187,21 +202,29 @@ function scoreSpellCast(
         if (u.classId === 'healer' || u.classId === 'archer') score += 10;
         if (taunterId) {
           score += u.id === taunterId ? 80 : -40;
+        } else if (leashEnemyId && u.id === leashEnemyId) {
+          score += 75;
         }
       } else if (eff.kind === 'heal' && isAlly) {
         const missing = u.maxHp - u.hp;
         const healEl = eff.element ?? (spell.element !== 'neutral' ? spell.element : getBestElement(caster, 'light'));
         const estHeal = calcElementalHeal(eff.amount, getEffectiveElemPct(caster, healEl), caster.healBonusPct);
         if (missing >= 12) score += Math.min(missing, estHeal) * 1.15;
+        if (leashAllyId && u.id === leashAllyId && missing > 0) score += 60;
       } else if (eff.kind === 'shield' && isAlly) {
         if (eff.target === 'self') score += 10;
         else if (u.shield < 12) score += 14;
+      } else if (eff.kind === 'buff' && isAlly) {
+        score += eff.amount > 0 ? 12 : 0;
+        if (leashAllyId && u.id === leashAllyId && eff.amount > 0) score += 45;
       } else if (eff.kind === 'cleanse' && isAlly && u.statuses.length > 0) {
         score += 14;
       } else if (eff.kind === 'status' && !isAlly) {
         score += eff.status === 'ap_drain' || eff.status === 'mp_drain' ? 16 : 12;
         if (taunterId) {
           score += u.id === taunterId ? 25 : -15;
+        } else if (leashEnemyId && u.id === leashEnemyId) {
+          score += 35;
         }
       } else if (eff.kind === 'place_zone') {
         const isDamageZone = eff.effects.some((e) => e.kind === 'damage');

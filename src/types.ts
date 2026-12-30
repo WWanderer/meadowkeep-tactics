@@ -109,9 +109,11 @@ export function zeroElementStats(): ElementStats {
 
 export type StatRange = [number, number];
 
+// circle1 === cross1 (5 tiles, Manhattan <= 1); cross2 (9 tiles, 2-tile cardinal arms); circle2 (13 tiles, Manhattan <= 2, Paladin aura).
 export type AoEShape =
   | 'single'
   | 'cross1'
+  | 'cross2'
   | 'circle1'
   | 'circle2'
   | 'line2'
@@ -147,7 +149,7 @@ export type HeroClassId =
   | 'placer'
   | 'spellsword'
   | 'alchemist';
-export type SummonKind = 'turret' | 'sprite' | 'golem';
+export type SummonKind = 'turret' | 'sprite' | 'naiad' | 'golem' | 'living_tree' | 'imp' | 'baby_dragon';
 export type EnemyKind =
   | 'wooling'
   | 'slime'
@@ -162,6 +164,9 @@ export type GuileTier = 'low' | 'boss' | 'specialist';
 export type StatusKind =
   | 'poison'
   | 'vulnerable'
+  | 'fortify'
+  | 'leashed'
+  | 'linked'
   | 'ap_drain'
   | 'mp_drain'
   | 'taunt'
@@ -176,6 +181,8 @@ export type BuffStat =
   | 'ap'
   | 'mp'
   | 'guile'
+  | 'tackle'
+  | 'flee'
   | 'range'
   | 'all_elem'
   | 'all_res'
@@ -190,13 +197,20 @@ export type BuffStat =
   | 'res_light'
   | 'res_dark';
 
-export type AuraKind = 'protection' | 'dread' | 'sanctuary';
+export type AuraKind =
+  | 'protection'
+  | 'dread'
+  | 'sanctuary'
+  | 'overgrowth'
+  | 'tidal_renewal'
+  | 'draconic_fervor';
 
 export interface UnitAura {
   kind: AuraKind;
   radius: number;
   value: number;
   turnsLeft: number;
+  passive?: boolean;
 }
 
 export interface StatusEffect {
@@ -245,6 +259,8 @@ export interface StatBlock {
   range: number;
   initiative: number;
   guile: number;
+  tackle?: number;
+  flee?: number;
   critChance?: number;
   critMult?: number;
   elem: ElementStats;
@@ -257,6 +273,8 @@ export interface ItemStats {
   mp?: number;
   initiative?: number;
   guile?: number;
+  tackle?: number;
+  flee?: number;
   rangeBonus?: number;
   critChance?: number;
   critMult?: number;
@@ -272,6 +290,8 @@ export interface ItemStatRanges {
   mp?: number;
   initiative?: StatRange;
   guile?: StatRange;
+  tackle?: StatRange;
+  flee?: StatRange;
   rangeBonus?: number;
   critChance?: StatRange;
   critMult?: StatRange;
@@ -305,11 +325,13 @@ export interface GearItem {
 export interface CharacteristicAlloc {
   vit: number;
   guile: number;
+  tackle: number;
+  flee: number;
   elem: ElementStats;
 }
 
 export function emptyCharacteristicAlloc(): CharacteristicAlloc {
-  return { vit: 0, guile: 0, elem: zeroElementStats() };
+  return { vit: 0, guile: 0, tackle: 0, flee: 0, elem: zeroElementStats() };
 }
 
 export type SpellEffect =
@@ -324,14 +346,18 @@ export type SpellEffect =
       bonusDmgIfThrownThisTurn?: number;
       bonusDmgIfCarrying?: number;
       bonusDmgIfTaunted?: number;
+      bonusBackstabPct?: number;
     }
   | { kind: 'heal'; amount: number; element?: ElementId; target: 'ally' | 'self' | 'any' | 'summon' }
   | {
       kind: 'shield';
       amount: number;
       target: 'ally' | 'self' | 'any' | 'summon';
+      duration?: number;
+      excludeSelf?: boolean;
       bonusPerCharge?: number;
       bonusPerMissingHpPct?: number;
+      bonusPerEnemyHit?: number;
     }
   | { kind: 'activate_aura'; auraKind: AuraKind; radius: number; value: number; duration: number }
   | { kind: 'cleanse'; count: number; target: 'ally' | 'self' | 'any' | 'summon' }
@@ -340,6 +366,10 @@ export type SpellEffect =
   | { kind: 'self_push'; tiles: number; diagonalTiles?: number }
   | { kind: 'charge'; target: 'enemy'; damageAmount: number; element: ElementId; shieldAmount?: number }
   | { kind: 'swap'; target: 'unit' | 'ally' | 'enemy' | 'summon' }
+  | { kind: 'transpose' }
+  | { kind: 'recall' }
+  | { kind: 'leash'; duration: number }
+  | { kind: 'link'; duration: number }
   | { kind: 'jump_behind'; target: 'enemy'; grappleDuration?: number }
   | { kind: 'invisibility'; duration: number; target: 'self' | 'ally' }
   | { kind: 'carry'; target: 'ally' | 'enemy' | 'unit' }
@@ -361,6 +391,10 @@ export type SpellEffect =
       ap: number;
       mp: number;
       baseElemPct: number;
+      baseTackle?: number;
+      baseFlee?: number;
+      critChance?: number;
+      critMult?: number;
       baseRes?: Partial<ElementStats>;
       spellIds: string[];
       color: string;
@@ -368,6 +402,7 @@ export type SpellEffect =
       immobile?: boolean;
       heavyLocker?: boolean;
       preferredRange?: 'melee' | 'ranged' | 'support';
+      passiveAura?: { kind: AuraKind; radius: number; value: number };
       maxActive: number;
     }
   | {
@@ -376,6 +411,7 @@ export type SpellEffect =
       amount: number;
       duration: number;
       target: 'ally' | 'self' | 'any' | 'summon' | 'non_summon_ally' | 'enemy';
+      excludeSelf?: boolean;
     }
   | {
       kind: 'status';
@@ -383,7 +419,8 @@ export type SpellEffect =
       value: number;
       duration: number;
       element?: ElementId;
-      target: 'enemy' | 'ally' | 'self' | 'any' | 'summon';
+      target: 'enemy' | 'ally' | 'self' | 'any' | 'summon' | 'non_summon_ally';
+      excludeSelf?: boolean;
       escalating?: boolean;
       initialTurnsActive?: number;
     }
@@ -436,6 +473,7 @@ export interface Spell {
   refundApOnKill?: number;
   cdReduceOnCritKill?: number;
   refundChargeOnKill?: number;
+  critMultOnKill?: number;
   selfHpCostPct?: number;
 }
 
@@ -547,6 +585,8 @@ export interface MonsterArchetypeDef {
   baseMp: number;
   baseInitiative: number;
   baseGuile: number;
+  baseTackle?: number;
+  baseFlee?: number;
   baseElemPct: number;
   baseXp: number;
   baseGold: number;
@@ -606,6 +646,8 @@ export interface EnemyTemplate {
     mp: number;
     initiative: number;
     guile: number;
+    tackle?: number;
+    flee?: number;
   };
   baseElemPct: number;
   baseRes: ElementStats;
@@ -631,6 +673,7 @@ export interface CombatUnit {
   classId?: HeroClassId;
   enemyKind?: EnemyKind;
   ownerUnitId?: string;
+  sourceSpellId?: string;
   isSummon?: boolean;
   isTrainingDummy?: boolean;
   summonKind?: SummonKind;
@@ -656,6 +699,7 @@ export interface CombatUnit {
   hp: number;
   maxHp: number;
   shield: number;
+  shieldTimers?: { amount: number; turnsLeft: number }[];
   ap: number;
   maxAp: number;
   mp: number;
@@ -663,6 +707,8 @@ export interface CombatUnit {
   elem: ElementStats;
   res: ElementStats;
   guile: number;
+  tackle?: number;
+  flee?: number;
   critChance?: number;
   critMult?: number;
   facing?: GridPos;

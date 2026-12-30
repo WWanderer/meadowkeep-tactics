@@ -1523,8 +1523,95 @@ export function drawArticulatedSummon(
     ctx.fillStyle = '#1f2937';
     ctx.fillRect(-3.5, -24 + bob, 2.2, 3);
     ctx.fillRect(2, -24 + bob, 2.2, 3);
+  } else if (summonKind === 'naiad') {
+    // Water Naiad (floating water-spirit silhouette with wave crown)
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(0, -34 + bob * 0.5);
+    ctx.lineTo(10, -4 + bob * 0.2);
+    ctx.lineTo(-10, -4 + bob * 0.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(0, -28 + bob * 0.5, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.moveTo(-7, -33 + bob * 0.5);
+    ctx.lineTo(0, -42 + bob * 0.5);
+    ctx.lineTo(7, -33 + bob * 0.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (summonKind === 'living_tree') {
+    // Ent-like Living Tree
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.roundRect(-12, -32 + bob * 0.25, 24, 32, 6);
+    ctx.fill();
+    ctx.stroke();
+    // Leafy canopy
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(0, -36 + bob * 0.25, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(-5, -24 + bob * 0.25, 3, 3);
+    ctx.fillRect(3, -24 + bob * 0.25, 3, 3);
+  } else if (summonKind === 'imp') {
+    // Cutthroat Imp (agile horned skirmisher)
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.arc(0, -18 + bob * 0.6, 8.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Horns
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.moveTo(-6, -24 + bob * 0.6);
+    ctx.lineTo(-10, -33 + bob * 0.6);
+    ctx.lineTo(-2, -26 + bob * 0.6);
+    ctx.closePath();
+    ctx.moveTo(6, -24 + bob * 0.6);
+    ctx.lineTo(10, -33 + bob * 0.6);
+    ctx.lineTo(2, -26 + bob * 0.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Dagger glint
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(7, -18 + bob * 0.6, 10, 2.5);
+  } else if (summonKind === 'baby_dragon') {
+    // Baby Dragon (winged body + snout)
+    const flap = Math.sin(time * 9) * 0.2;
+    ctx.save();
+    ctx.translate(0, -22 + bob * 0.7);
+    ctx.fillStyle = accent;
+    ctx.rotate(-0.4 + flap);
+    ctx.beginPath();
+    ctx.moveTo(-4, 0);
+    ctx.lineTo(-18, -10);
+    ctx.lineTo(-12, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.ellipse(0, -18 + bob * 0.7, 12, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(10, -24 + bob * 0.7, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
   } else {
-    // Bramble Golem
+    // Rock Golem
     ctx.fillStyle = fill;
     ctx.beginPath();
     ctx.roundRect(-14, -34 + bob * 0.3, 28, 30, 8);
