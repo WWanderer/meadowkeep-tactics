@@ -1,10 +1,27 @@
-import type { GridPos } from '../types.ts';
+import type { GridPos, IsoFacing, IsoView } from '../types.ts';
 
 export interface IsoConfig {
   originX: number;
   originY: number;
   tileW: number;
   tileH: number;
+}
+
+export function facingToView(facing: IsoFacing): { view: IsoView; mirrorX: 1 | -1 } {
+  if (facing === 'se') return { view: 'front', mirrorX: 1 };
+  if (facing === 'sw') return { view: 'front', mirrorX: -1 };
+  if (facing === 'ne') return { view: 'back', mirrorX: 1 };
+  return { view: 'back', mirrorX: -1 };
+}
+
+export function facingFromDelta(dx: number, dy: number, fallback: IsoFacing = 'se'): IsoFacing {
+  const isoX = dx - dy;
+  const isoY = dx + dy;
+  if (Math.abs(isoX) < 0.01 && Math.abs(isoY) < 0.01) return fallback;
+  const front = isoY >= 0;
+  const right = isoX >= 0;
+  if (front) return right ? 'se' : 'sw';
+  return right ? 'ne' : 'nw';
 }
 
 /** Converts a grid coordinate to the screen-space CENTER of its isometric diamond tile. */

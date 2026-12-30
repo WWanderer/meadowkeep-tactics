@@ -24,6 +24,8 @@ import {
   type RendererTheme,
 } from './pixiTheme.ts';
 import type { RenderContextData } from './renderTypes.ts';
+import { HumanoidRig } from './humanoidRig.ts';
+import { destroyAllRigSkins, getRigSkin } from './rigSkins.ts';
 import { createDefaultAnim } from './sprites.ts';
 
 interface PillarNode {
@@ -62,7 +64,7 @@ export class PixiRenderer {
   private ready = false;
   private width = 1024;
   private height = 768;
-  public zoom = 0.9;
+  public zoom = 1.5;
   public panX = 0;
   public panY = 0;
   public iso: IsoConfig = { originX: 512, originY: 160, tileW: 56, tileH: 28 };
@@ -89,6 +91,8 @@ export class PixiRenderer {
   private labels: LabelPool;
 
   private spriteCache = new SpriteTextureCache();
+  private rigPool = new Map<string, HumanoidRig>();
+  private hubRig: HumanoidRig | null = null;
   private staticTextures: Texture[] = [];
   private glowTex: Texture | null = null;
   private pillars: PillarNode[] = [];
@@ -144,12 +148,12 @@ export class PixiRenderer {
   }
 
   public setZoom(nextZoom: number): number {
-    this.zoom = Math.max(0.6, Math.min(1.5, Number(nextZoom.toFixed(2))));
+    this.zoom = Math.max(0.6, Math.min(2.4, Number(nextZoom.toFixed(2))));
     return this.zoom;
   }
 
   public resetCamera(): void {
-    this.zoom = 0.9;
+    this.zoom = 1.5;
     this.panX = 0;
     this.panY = 0;
   }
@@ -266,6 +270,13 @@ export class PixiRenderer {
   public destroy(): void {
     this.clearStaticTextures();
     this.spriteCache.destroy();
+    for (const rig of this.rigPool.values()) rig.destroy({ children: true });
+    this.rigPool.clear();
+    if (this.hubRig) {
+      this.hubRig.destroy({ children: true });
+      this.hubRig = null;
+    }
+    destroyAllRigSkins();
     this.labels.destroy();
     this.glowTex?.destroy(true);
     this.glowTex = null;
@@ -485,7 +496,7 @@ export class PixiRenderer {
         .stroke({ color: 0xfde68a, alpha: 0.9, width: 2 });
     }
 
-    const sortable: Array<{ depth: number; node: Sprite | Graphics }> = [];
+    const sortable: Array<{ depth: number; node: Container }> = [];
     for (const p of this.pillars) {
       const node = this.tacticalMode ? p.flatNode : p.tallNode;
       node.alpha = this.tacticalMode ? 0.55 : data.hoverCell && isOccludedByPillar(p.pos, data.hoverCell) ? 0.78 : 1;
@@ -524,13 +535,22 @@ export class PixiRenderer {
     }
 
     const pPos = data.hubPlayerVisual ?? data.hubPlayerPos ?? map.spawnPos;
-    const pAnim = data.hubPlayerAnim ?? createDefaultAnim(1);
+    const pAnim = data.hubPlayerAnim ?? createDefaultAnim('se');
     const pSc = gridToScreen(pPos, iso);
-    const pSp = new Sprite(this.spriteCache.getHeroTexture('berserker', '#dc2626', '#fecaca', pAnim.facing));
-    pSp.anchor.set(0.5, 0.84);
-    pSp.position.set(pSc.x, pSc.y + (pAnim.moving ? -Math.abs(Math.sin(pAnim.walkPhase * 2)) * 3 : Math.sin(data.time * 3) * 1.5));
-    pSp.scale.set(unitScale);
-    sortable.push({ depth: pPos.x + pPos.y + 0.06, node: pSp });
+    const berserkerSkin = getRigSkin('berserker');
+    if (berserkerSkin) {
+      if (!this.hubRig) this.hubRig = new HumanoidRig(berserkerSkin, 0);
+      this.hubRig.update(pAnim, data.time, false);
+      this.hubRig.position.set(pSc.x, pSc.y);
+      this.hubRig.scale.set(unitScale * 0.78);
+      sortable.push({ depth: pPos.x + pPos.y + 0.06, node: this.hubRig });
+    } else {
+      const pSp = new Sprite(this.spriteCache.getHeroTexture('berserker', '#dc2626', '#fecaca', pAnim.facing));
+      pSp.anchor.set(0.5, 0.84);
+      pSp.position.set(pSc.x, pSc.y + (pAnim.moving ? -Math.abs(Math.sin(pAnim.walkPhase * 2)) * 3 : Math.sin(data.time * 3) * 1.5));
+      pSp.scale.set(unitScale);
+      sortable.push({ depth: pPos.x + pPos.y + 0.06, node: pSp });
+    }
 
     sortable.sort((a, b) => a.depth - b.depth);
     for (const item of sortable) this.entityLayer.addChild(item.node);
@@ -541,20 +561,50 @@ export class PixiRenderer {
     drawTacticalOverlays(this.zoneGfx, data, iso);
     drawUnitRings(this.zoneGfx, state, data, iso);
 
-    const sortable: Array<{ depth: number; node: Sprite }> = [];
+    const sortable: Array<{ depth: number; node: Container }> = [];
     for (const p of this.pillars) {
       const node = this.tacticalMode ? p.flatNode : p.tallNode;
       node.alpha = this.tacticalMode ? 0.55 : data.hoverCell && isOccludedByPillar(p.pos, data.hoverCell) ? 0.78 : 1;
       sortable.push({ depth: p.pos.x + p.pos.y, node });
     }
 
+    const activeRigIds = new Set<string>();
     const unitScale = (iso.tileW / 56) * 0.68;
     for (const u of state.units) {
       if (!u.alive) continue;
       const vp = data.unitVisualPos.get(u.id) ?? u.pos;
       const sc = gridToScreen(vp, iso);
       const flashing = (data.unitFlash.get(u.id) ?? 0) > 0;
-      const anim = data.unitAnims.get(u.id) ?? createDefaultAnim(u.team === 'player' ? 1 : -1);
+      const anim = data.unitAnims.get(u.id) ?? createDefaultAnim(u.team === 'player' ? 'se' : 'nw');
+      const rigSkin = !this.creatureMode && u.team === 'player' && u.classId ? getRigSkin(u.classId) : null;
+
+      if (rigSkin) {
+        activeRigIds.add(u.id);
+        let rig = this.rigPool.get(u.id);
+        if (!rig) {
+          rig = new HumanoidRig(rigSkin, (vp.x * 0.37 + vp.y * 0.53) % 1);
+          this.rigPool.set(u.id, rig);
+        }
+        rig.update(anim, data.time, flashing);
+        const ux = sc.x + anim.lungeX + anim.recoilX;
+        const uy = sc.y + anim.lungeY + anim.recoilY;
+        rig.position.set(ux, uy);
+        rig.scale.set(unitScale * 0.78);
+        rig.alpha = (u.invisibleTurns ?? 0) > 0 ? 0.42 : 1;
+        sortable.push({ depth: vp.x + vp.y + 0.05, node: rig });
+
+        drawUnitHudAndStatuses(this.entityHudGfx, u, ux, uy, iso, this.creatureMode);
+
+        if (!this.tacticalMode) {
+          for (const pill of this.pillars) {
+            if (isOccludedByPillar(pill.pos, u.pos)) {
+              pill.tallNode.alpha = Math.min(pill.tallNode.alpha, 0.38);
+            }
+          }
+        }
+        continue;
+      }
+
       const tex = this.spriteCache.getUnitTexture(u, anim.facing, flashing, this.creatureMode);
       const bob = anim.moving ? -Math.abs(Math.sin(anim.walkPhase * 2)) * 3 : Math.sin(data.time * 3.1 + vp.x) * 1.6;
       const ux = sc.x + anim.lungeX + anim.recoilX;
@@ -582,12 +632,38 @@ export class PixiRenderer {
 
     for (const dy of data.dyingUnits) {
       const sc = gridToScreen(dy.pos, iso);
+      const rigSkin = !this.creatureMode && dy.unit.team === 'player' && dy.unit.classId ? getRigSkin(dy.unit.classId) : null;
+      if (rigSkin) {
+        const dieId = `die:${dy.unit.id}`;
+        activeRigIds.add(dieId);
+        let rig = this.rigPool.get(dieId);
+        if (!rig) {
+          rig = new HumanoidRig(rigSkin, 0);
+          this.rigPool.set(dieId, rig);
+        }
+        const dieAnim = createDefaultAnim(dy.facing);
+        dieAnim.deathProgress = dy.progress;
+        rig.update(dieAnim, data.time, dy.progress < 0.2);
+        rig.position.set(sc.x, sc.y);
+        rig.scale.set(unitScale * 0.78 * (1 - dy.progress * 0.15));
+        rig.alpha = Math.max(0, 1 - dy.progress);
+        sortable.push({ depth: dy.pos.x + dy.pos.y + 0.02, node: rig });
+        continue;
+      }
       const sp = new Sprite(this.spriteCache.getUnitTexture(dy.unit, dy.facing, dy.progress < 0.25, this.creatureMode));
       sp.anchor.set(0.5, 0.84);
       sp.position.set(sc.x, sc.y);
       sp.scale.set(unitScale * (1 - dy.progress * 0.2));
       sp.alpha = Math.max(0, 1 - dy.progress);
       sortable.push({ depth: dy.pos.x + dy.pos.y + 0.02, node: sp });
+    }
+
+    // Prune rigs no longer active in this combat frame
+    for (const [id, rig] of this.rigPool) {
+      if (!activeRigIds.has(id)) {
+        rig.destroy({ children: true });
+        this.rigPool.delete(id);
+      }
     }
 
     sortable.sort((a, b) => a.depth - b.depth);

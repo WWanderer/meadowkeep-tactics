@@ -1,13 +1,17 @@
-import type { CombatUnit, HeroClassId, HubNpc } from '../types.ts';
+import { facingToView } from '../engine/iso.ts';
+import type { CombatUnit, HeroClassId, HubNpc, IsoFacing } from '../types.ts';
 
 export interface UnitAnimState {
-  facing: 1 | -1;
+  facing: IsoFacing;
   walkPhase: number;
   moving: boolean;
   lungeX: number;
   lungeY: number;
   recoilX: number;
   recoilY: number;
+  attackTimer: number;
+  attackKind?: 'attack' | 'support';
+  hitTimer: number;
   deathProgress?: number; // 0..1 when dissolving
 }
 
@@ -17,7 +21,7 @@ export interface UnitVisualState {
   hasBuff?: boolean;
 }
 
-export function createDefaultAnim(facing: 1 | -1 = 1): UnitAnimState {
+export function createDefaultAnim(facing: IsoFacing = 'se'): UnitAnimState {
   return {
     facing,
     walkPhase: 0,
@@ -26,6 +30,9 @@ export function createDefaultAnim(facing: 1 | -1 = 1): UnitAnimState {
     lungeY: 0,
     recoilX: 0,
     recoilY: 0,
+    attackTimer: 0,
+    attackKind: 'attack',
+    hitTimer: 0,
   };
 }
 
@@ -127,7 +134,7 @@ export function drawArticulatedHero(
   ctx.ellipse(0, 3, 15.5, 7, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.scale(anim.facing, 1);
+  ctx.scale(facingToView(anim.facing).mirrorX, 1);
 
   // Healer translucent fluttering fairy wings behind cape
   if (classId === 'healer' && !flashing) {
@@ -914,7 +921,7 @@ export function drawArticulatedEnemy(
   ctx.ellipse(0, 3, 15.5, 7, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.scale(anim.facing, 1);
+  ctx.scale(facingToView(anim.facing).mirrorX, 1);
   ctx.strokeStyle = '#241b12';
   ctx.lineWidth = 1.5;
 
@@ -1465,7 +1472,7 @@ export function drawArticulatedSummon(
   ctx.ellipse(0, 3, 13, 6, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.scale(anim.facing, 1);
+  ctx.scale(facingToView(anim.facing).mirrorX, 1);
   ctx.strokeStyle = '#1f2937';
   ctx.lineWidth = 1.5;
 
@@ -1664,7 +1671,7 @@ export function drawHeroPortrait(
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, size, size);
 
-  const anim = createDefaultAnim(1);
+  const anim = createDefaultAnim('se');
   drawArticulatedHero(ctx, 24, 70, 1.32, hero.classId, hero.color, hero.accentColor, 0, false, anim);
 }
 
@@ -1686,7 +1693,7 @@ export function drawUnitPortrait(canvas: HTMLCanvasElement, unit: CombatUnit): v
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, size, size);
 
-  const anim = createDefaultAnim(1);
+  const anim = createDefaultAnim('se');
   if (unit.isSummon) {
     drawArticulatedSummon(ctx, 24, 62, 1.2, unit.summonKind ?? 'turret', unit.color, unit.accentColor, 0, false, anim);
   } else if (unit.team === 'player' && unit.classId) {
@@ -1759,7 +1766,7 @@ export function drawCreaturePuppet(
 
   // Expressive puppet eyes
   if (!flashing) {
-    const dir = anim.facing >= 0 ? 1 : -1;
+    const dir = facingToView(anim.facing).mirrorX;
     ctx.fillStyle = '#0f172a';
     ctx.beginPath();
     ctx.ellipse(-3 + dir * 2, -16, 1.9, 2.5, 0, 0, Math.PI * 2);

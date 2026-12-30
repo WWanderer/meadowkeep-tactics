@@ -1,5 +1,8 @@
 export type TileType = 'floor' | 'wall' | 'water' | 'mud' | 'void' | 'exit' | 'portal' | 'hazard';
 
+export type IsoFacing = 'se' | 'sw' | 'ne' | 'nw';
+export type IsoView = 'front' | 'back';
+
 export type DungeonId =
   | 'wooling_hollow'
   | 'bramble_bog'

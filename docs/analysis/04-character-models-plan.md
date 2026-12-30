@@ -1,7 +1,8 @@
 # Character Models & 4-Direction Isometric Sprite Plan
 
-**Status:** Proposed Design & Implementation Plan  
-**Target Approach:** Option 1 — **4-Direction Isometric Painted 2D Sprites + PixiJS v8 Procedural Motion**, with **future-proof data-driven equipment attachment sockets** (`hat`, `cloak`, `weapon`) that remain inert until item art is added.
+**Status:** Phase 1 + Berserker ("Bram") Complete — Shared 2D Cut-Out Skeletal Rig (`HumanoidRig`)  
+**Adopted Approach:** **Shared PixiJS v8 2D Cut-Out Skeletal Rig (`HumanoidRig`) + 2× Supersampled Flash-Vector Parts** (`src/render/rigTypes.ts`, `rigAnimations.ts`, `rigSkins.ts`, `humanoidRig.ts`).  
+  **Scope Shift:** Persistent equipped-**weapon** visual swapping was dropped to avoid conflicting with each class's signature weapon in `idle`/`attack` animations (e.g., Berserker's 2-handed battleaxe). Equipped **`hat` and `cloak` (cape)** sockets remain supported (`hatSocket` and `cloakSocket` on `HumanoidRig`). The other 11 hero classes, enemies, summons, and NPCs stay on existing `SpriteTextureCache` fallbacks until skinned.
 
 ---
 
@@ -207,3 +208,57 @@ All motion runs per-frame on `UnitRig` (`unitRoot`) at 60 FPS with zero extra sp
   - Verify pillar x-ray ghost silhouettes mirror correctly when an occluded unit changes facing.
   - Verify fallback units (no painted texture yet) and items (no `visualId` yet) render without console errors.
   - Verify `asset_report.py --require-alpha` and light/dark tile fringe checks pass on every committed sprite.
+
+---
+
+## 8. Lessons Learned & Next-Character Playbook (From Berserker)
+
+Recorded from 18 live-browser iteration passes on **Bram (Berserker)**. Follow these rules when building the remaining 11 hero classes so each new class lands cleanly in fewer passes.
+
+### 8.1 Scale, Proportions & Renderer Integration
+- **Local height & scale:** Rig local height is ~`90px` (feet at `y = 0`, `pelvis` at `y = -36`, top of hair `≈ -90`). Render `HumanoidRig` at **`unitScale * 0.78`** in Hub and Combat so total height (~`47.7 * s`) clears the HP bar bottom (`y - 50 * s`).
+- **Camera zoom:** Default zoom is **`1.5` (150%)**, range **`0.6`–`2.4` (60%–240%)** in `pixiRenderer.ts` and `hud.ts`.
+- **Rig pooling:** Never call `.destroy()` on pooled `HumanoidRig`s during `entityLayer.removeChildren()`; prune only when a unit leaves combat or in `PixiRenderer.destroy()`.
+- **No duplicate bob:** Do not add `Math.sin` vertical bob in `PixiRenderer` for rigged units — `rigAnimations.ts` drives `root.y` directly.
+- **Occlusion:** Fade occluding pillars (`tallNode.alpha = 0.38`) instead of duplicating rig hierarchies onto `xrayLayer`.
+
+### 8.2 3/4 Isometric Anatomy & Z-Order Rules
+- **Front (`se` / mirrored `sw`) legs:** Viewer-left (`thighBack`/`shinBack`) is the character's **closer right leg** — place it **in front** (`zIndex = 2`, rest `{ x: -4.5, y: 3.5 }`, brighter shading). Viewer-right (`thighFront`/`shinFront`) is the **farther left leg** (`zIndex = 1`, rest `{ x: 4.5, y: 0.5 }`, darker depth shade).
+- **Back (`ne` / mirrored `nw`) legs & arms:**
+  - Legs stay `{ x: -4.5, y: 2 }` (`zIndex = 1`) and `{ x: 4, y: 2 }` (`zIndex = 2`).
+  - Arms swap perspective: viewer-left (`upperArmFront`) is the **far left arm** (`zIndex = 1`, darker shade, lowered shoulder `{ x: -9.5, y: -19.5 }`); viewer-right (`upperArmBack`) is the **closer right arm** (`zIndex = 5`, foreground shade, `{ x: 9.5, y: -18.5 }`).
+- **3/4 angled torsos (never straight-on symmetric):**
+  - `torsoFront` (`SE`): shift chest/ab centerline right, taper the far (viewer-right) ribcage narrower, widen the near (viewer-left) garment panel so the front arm doesn't hide it.
+  - `torsoBack` (`NE`): slope shoulder line and lower hem slightly down-right and shift inner shade folds toward the viewer-left spine edge.
+- **Hair Z-order:** Parent `hairBack` to `torso` (rest `{ x: 0, y: -42 }`) and add `pose.head` position/rotation manually so it renders **behind the chest in `front` view** (`zIndex = 1 < 3`) and **over the head/upper back in `back` view** (`zIndex = 6 > 4`).
+- **Belt & waist seam:** Draw belts directly on `torsoFront` (under hanging vests/jerkins), stop bare skin at belt top, and raise `pelvis` waistband (`y = 1.5, h = 14`) so **zero skin shows** between belt and pants during bends.
+- **Face visibility:** Keep `hairFront` center bangs above `y = 10.5` so brows and eyes stay unobstructed (`headFront` eyes sit at `y = 13..15.5`). Use clean Flash-vector sclera + dark iris + catchlight, stern brow, minimal nose tick, and short mouth stroke.
+
+### 8.3 Seamless Flash-Vector Joints & Texture Style
+- **Zero horizontal joint seams:** Draw matching circular ball-joint caps at the exact bone pivot centers (`thigh`/`shin` radius `4.0`, `shin` offset `y = 15`; `upperArm`/`forearm` radius `3.1–3.2`, `forearm` offset `y = 11`). Stroke **only the outer side edges** and leave inner joint caps unstroked so bent elbows and knees stay smooth.
+- **Fur & fabric palette:** Flat 2-tone cel fills with dark outlines (`#261c15` body, `#4a3b2a` fur). Stylized fur uses jagged silhouette tufts, pale cream-tan upper collar/mantle (`#c9bfa6`), and subtle inner highlight rim strokes (`#a88a68`).
+- **Supersampling:** Bake every vector part at `2×` resolution (`scale = 0.5`) for crisp outlines up to `240%` zoom.
+
+### 8.4 PixiJS Kinematics, Weapons & Per-Class Clips
+- **Exact rotation sign convention (`+y` down, `+x` right):**
+  - Downward limbs `(0, +L)`: `+rot` swings **left/back**, `-rot` swings **right/forward**.
+  - Upward weapons `(0, -L)`: world direction is `(+sin θ, -cos θ)`. Setting `weapon.rot ≈ 3.05..3.40` aligns the weapon outward along the forearm.
+- **Heavy single-arc attacks:** Start `t = 0.0` already poised high in the wind-up (do **not** animate from idle up to wind-up while the weapon is visible — that creates a weird double-swing). Load weight in an anticipation coil, drop fast through the target, slam into a low squat follow-through, and hold low while fading out.
+- **Two-handed weapon grip (`solveTwoBoneIK`):**
+  - Exported in `src/render/humanoidRig.ts` (`l1 = 11`, `l2 = 15`).
+  - Space the second hand **`15px` up the shaft** from the lower fist (mid-shaft grip, pommel visible behind lower hand) and keep `forearmFront` bent (`-0.35` to `-0.75 rad`) so arms never look like rigid sticks.
+  - Temporarily elevate `upperArmBack.zIndex = 4` during `front`-view 2-handed attacks so the back arm reaches across the chest to grip the handle.
+- **Idle weapon carrying:** Use per-class `CLASS_IDLE_CLIPS` and swap `attackWeapon.anchor.y` dynamically (`0.62` for shoulder-rested idle vs. `0.70` for 2-handed attack). Put `weaponSocket.zIndex = -1` under `sprites.forearmFront.zIndex = 1` so the fist wraps over the haft.
+- **`attack` vs `support` spell classification (`src/main.ts`):**
+  - `isSupport = targetKind === 'self' || targetKind === 'ally' || vfx === 'heal' || vfx === 'shield' || !effects.some((e) => e.kind === 'damage')` (note: `SpellEffect` uses `.kind`, not `.type`).
+  - Suppress forward `lungeX`/`lungeY` for `support` spells (e.g., Berserker's in-place double chest-beat war-cry).
+- **Duration sync:** Import `ATTACK_DURATION` / `SUPPORT_DURATION` directly into `src/main.ts` from `src/render/rigAnimations.ts` — never hardcode duplicate numbers.
+
+### 8.5 Checklist for Adding the Next Hero Class
+1. **`src/render/rigSkins.ts`:** Add `build<Class>Skin()` reusing the seamless ball-joint helpers (`makeThigh`, `makeShin`, `makeUpperArm`, `makeForearm`), 3/4 angled `torsoFront`/`torsoBack`, bangs cleared above `y = 10.5`, belt on torso with raised `pelvis`, and optional `attackWeaponTex`. Register it in `getRigSkin()`.
+2. **`src/render/rigAnimations.ts`:** Add class entries in `CLASS_IDLE_CLIPS`, `CLASS_ATTACK_CLIPS`, and `CLASS_SUPPORT_CLIPS` (reuse `WALK_KEYS`, `HIT_KEYS`, and `DEATH_KEYS` verbatim).
+3. **`src/render/humanoidRig.ts`:** Reuse `HumanoidRig` directly; only add a small hook if the class needs a different grip anchor or 1-handed vs. 2-handed IK flag.
+4. **`tests/rig.test.ts`:** Verify `idle`, `attack`, `support` `animName` and `weaponAlpha` for the new class ID.
+5. **Verify:**
+   - Run `npm run build` (`oxlint --type-aware && tsc --noEmit && vite build`) and `npm test`.
+   - In browser at **150%–240% zoom**: check all 4 diagonals (`se`, `sw`, `ne`, `nw`), HP bar clearance, elbow/knee seams, waist/belt seam, idle pose, walk stride, damage spell, support spell, and hit burst (`!`).

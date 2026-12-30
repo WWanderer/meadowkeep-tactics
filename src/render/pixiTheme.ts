@@ -1,5 +1,6 @@
 import { Texture } from 'pixi.js';
-import type { CombatUnit, DungeonId, HubNpc } from '../types.ts';
+import { facingToView } from '../engine/iso.ts';
+import type { CombatUnit, DungeonId, HubNpc, IsoFacing } from '../types.ts';
 import {
   createDefaultAnim,
   drawArticulatedEnemy,
@@ -559,14 +560,15 @@ export class SpriteTextureCache {
 
   public getUnitTexture(
     u: CombatUnit,
-    facing: 1 | -1,
+    facing: IsoFacing,
     flashing: boolean,
     creatureMode = false,
   ): Texture {
     const hasShield = u.shield > 0;
     const hasBuff = u.buffs.length > 0;
+    const mirror = facingToView(facing).mirrorX;
     const kind = u.isSummon ? (u.summonKind ?? 'turret') : u.team === 'player' ? (u.classId ?? 'berserker') : (u.enemyKind ?? 'wooling');
-    const key = `u:${creatureMode ? 'c' : 'f'}:${u.isSummon ? 's' : u.team}:${kind}:${u.color}:${u.accentColor}:${u.isBoss ? 1 : 0}:${facing}:${flashing ? 1 : 0}:${hasShield ? 1 : 0}:${hasBuff ? 1 : 0}`;
+    const key = `u:${creatureMode ? 'c' : 'f'}:${u.isSummon ? 's' : u.team}:${kind}:${u.color}:${u.accentColor}:${u.isBoss ? 1 : 0}:${mirror}:${flashing ? 1 : 0}:${hasShield ? 1 : 0}:${hasBuff ? 1 : 0}`;
     const existing = this.cache.get(key);
     if (existing) return existing;
 
@@ -595,8 +597,9 @@ export class SpriteTextureCache {
     return tex;
   }
 
-  public getHeroTexture(classId: string, color: string, accent: string, facing: 1 | -1): Texture {
-    const key = `h:${classId}:${color}:${accent}:${facing}`;
+  public getHeroTexture(classId: string, color: string, accent: string, facing: IsoFacing): Texture {
+    const mirror = facingToView(facing).mirrorX;
+    const key = `h:${classId}:${color}:${accent}:${mirror}`;
     const existing = this.cache.get(key);
     if (existing) return existing;
 

@@ -207,7 +207,7 @@ export class HudView {
     hubMap: HubMap,
     combat: CombatState | null,
     blessings: Blessing[],
-    zoom = 0.9,
+    zoom = 1.5,
     creatureMode = false,
   ): void {
     const arenaLabel =

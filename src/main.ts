@@ -43,7 +43,7 @@ import {
   getAoECells,
   getSpellRangeCells,
 } from './engine/grid.ts';
-import { gridToScreen, inBounds, posKey, samePos, screenToGrid } from './engine/iso.ts';
+import { facingFromDelta, gridToScreen, inBounds, posKey, samePos, screenToGrid } from './engine/iso.ts';
 import {
   addMaterials,
   buyShopItem,
@@ -80,6 +80,7 @@ import type {
   Particle,
   SpellVfx,
 } from './render/renderTypes.ts';
+import { ATTACK_DURATION, SUPPORT_DURATION } from './render/rigAnimations.ts';
 import { createDefaultAnim, type UnitAnimState } from './render/sprites.ts';
 import {
   type ArenaSilhouette,
@@ -146,7 +147,7 @@ class GameApp {
   private runToken = 0;
 
   // Visual effects
-  private hubPlayerAnim: UnitAnimState = createDefaultAnim(1);
+  private hubPlayerAnim: UnitAnimState = createDefaultAnim('se');
   private unitVisualPos = new Map<string, GridPos>();
   private unitAnims = new Map<string, UnitAnimState>();
   private unitFlash = new Map<string, number>();
@@ -889,7 +890,7 @@ class GameApp {
     this.unitFlash.clear();
     for (const u of this.combat.units) {
       this.unitVisualPos.set(u.id, { ...u.pos });
-      this.unitAnims.set(u.id, createDefaultAnim(u.team === 'player' ? 1 : -1));
+      this.unitAnims.set(u.id, createDefaultAnim(u.team === 'player' ? 'se' : 'nw'));
     }
     this.sound.play('turn');
     this.refreshHud();
@@ -928,7 +929,7 @@ class GameApp {
     this.unitFlash.clear();
     for (const u of this.combat.units) {
       this.unitVisualPos.set(u.id, { ...u.pos });
-      this.unitAnims.set(u.id, createDefaultAnim(u.team === 'player' ? 1 : -1));
+      this.unitAnims.set(u.id, createDefaultAnim(u.team === 'player' ? 'se' : 'nw'));
     }
     this.closeModal();
     this.sound.play('turn');
@@ -1349,9 +1350,21 @@ class GameApp {
           const dx = toSc.x - fromSc.x;
           const dy = toSc.y - fromSc.y;
           const len = Math.hypot(dx, dy) || 1;
-          if (Math.abs(dx) > 4) casterAnim.facing = dx >= 0 ? 1 : -1;
-          casterAnim.lungeX = (dx / len) * 14;
-          casterAnim.lungeY = (dy / len) * 10;
+          const isSupport = Boolean(
+            spell &&
+              (spell.targetKind === 'self' ||
+                spell.targetKind === 'ally' ||
+                spell.vfx === 'heal' ||
+                spell.vfx === 'shield' ||
+                !spell.effects.some((e) => e.kind === 'damage')),
+          );
+          casterAnim.facing = facingFromDelta(ev.to.x - ev.from.x, ev.to.y - ev.from.y, casterAnim.facing);
+          casterAnim.attackKind = isSupport ? 'support' : 'attack';
+          casterAnim.attackTimer = isSupport ? SUPPORT_DURATION : ATTACK_DURATION;
+          if (!isSupport) {
+            casterAnim.lungeX = (dx / len) * 14;
+            casterAnim.lungeY = (dy / len) * 10;
+          }
         }
         if (spell) {
           this.vfxList.push({
@@ -1373,6 +1386,7 @@ class GameApp {
         this.unitFlash.set(ev.unitId, 0.16);
         const targetAnim = this.unitAnims.get(ev.unitId);
         if (targetAnim) {
+          targetAnim.hitTimer = 0.32;
           targetAnim.recoilX = (Math.random() > 0.5 ? 1 : -1) * 7;
           targetAnim.recoilY = -3;
         }
@@ -1569,7 +1583,7 @@ class GameApp {
         const u = this.combat?.units.find((x) => x.id === ev.unitId);
         if (u) {
           const anim = this.unitAnims.get(u.id);
-          this.dyingUnits.push({ unit: u, pos: { ...ev.pos }, facing: anim?.facing ?? 1, progress: 0 });
+          this.dyingUnits.push({ unit: u, pos: { ...ev.pos }, facing: anim?.facing ?? 'se', progress: 0 });
         }
       }
     }
@@ -1600,8 +1614,7 @@ class GameApp {
         const next = this.hubWalkPath.shift()!;
         const dx = next.x - this.save.hubPos.x;
         const dy = next.y - this.save.hubPos.y;
-        const sx = dx - dy;
-        if (sx !== 0) this.hubPlayerAnim.facing = sx > 0 ? 1 : -1;
+        this.hubPlayerAnim.facing = facingFromDelta(dx, dy, this.hubPlayerAnim.facing);
         this.save.hubPos = { ...next };
         const map = HUB_MAPS[this.save.currentHubMap];
 
@@ -1643,6 +1656,8 @@ class GameApp {
     const hMoving = Math.hypot(hdx, hdy) > 0.04;
     this.hubPlayerAnim.moving = hMoving;
     if (hMoving) this.hubPlayerAnim.walkPhase += dt * 7;
+    this.hubPlayerAnim.attackTimer = Math.max(0, this.hubPlayerAnim.attackTimer - dt);
+    this.hubPlayerAnim.hitTimer = Math.max(0, this.hubPlayerAnim.hitTimer - dt);
     this.hubVisualPos.x += hdx * Math.min(1, dt * 14);
     this.hubVisualPos.y += hdy * Math.min(1, dt * 14);
 
@@ -1652,7 +1667,7 @@ class GameApp {
         const cur = this.unitVisualPos.get(u.id);
         let anim = this.unitAnims.get(u.id);
         if (!anim) {
-          anim = createDefaultAnim(u.team === 'player' ? 1 : -1);
+          anim = createDefaultAnim(u.team === 'player' ? 'se' : 'nw');
           this.unitAnims.set(u.id, anim);
         }
         if (!cur) {
@@ -1664,12 +1679,13 @@ class GameApp {
           anim.moving = moving;
           if (moving) {
             anim.walkPhase += dt * 7.5;
-            const isoX = dx - dy;
-            if (Math.abs(isoX) > 0.05) anim.facing = isoX > 0 ? 1 : -1;
+            anim.facing = facingFromDelta(dx, dy, anim.facing);
           }
           cur.x += dx * Math.min(1, dt * 14);
           cur.y += dy * Math.min(1, dt * 14);
         }
+        anim.attackTimer = Math.max(0, anim.attackTimer - dt);
+        anim.hitTimer = Math.max(0, anim.hitTimer - dt);
         anim.lungeX *= Math.max(0, 1 - dt * 12);
         anim.lungeY *= Math.max(0, 1 - dt * 12);
         anim.recoilX *= Math.max(0, 1 - dt * 14);

@@ -1,6 +1,6 @@
 import type { LockPenalty, SpellPreviewItem } from '../engine/combat.ts';
 import type { RangeCellInfo } from '../engine/grid.ts';
-import type { CombatState, CombatUnit, GridPos, HubMap, Quest, Spell } from '../types.ts';
+import type { CombatState, CombatUnit, GridPos, HubMap, IsoFacing, Quest, Spell } from '../types.ts';
 import type { UnitAnimState } from './sprites.ts';
 
 export interface FloatingText {
@@ -44,7 +44,7 @@ export interface Particle {
 export interface DyingUnitVisual {
   unit: CombatUnit;
   pos: GridPos;
-  facing: 1 | -1;
+  facing: IsoFacing;
   progress: number;
 }
 
