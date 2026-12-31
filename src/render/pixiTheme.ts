@@ -694,11 +694,11 @@ export class SpriteTextureCache {
     flashing: boolean,
     creatureMode = false,
   ): Texture {
-    const hasShield = u.shield > 0;
     const hasBuff = u.buffs.length > 0;
     const mirror = facingToView(facing).mirrorX;
+    const roleKey = u.isSummon ? 's' : u.team;
     const kind = u.isSummon ? (u.summonKind ?? 'turret') : u.team === 'player' ? (u.classId ?? 'berserker') : (u.enemyKind ?? 'wooling');
-    const key = `u:${creatureMode ? 'c' : 'f'}:${u.isSummon ? 's' : u.team}:${kind}:${u.color}:${u.accentColor}:${u.isBoss ? 1 : 0}:${mirror}:${flashing ? 1 : 0}:${hasShield ? 1 : 0}:${hasBuff ? 1 : 0}`;
+    const key = `u:${creatureMode ? 'c' : 'f'}:${roleKey}:${kind}:${u.color}:${u.accentColor}:${u.isBoss ? 1 : 0}:${mirror}:${flashing ? 1 : 0}:${u.shield > 0 ? 1 : 0}:${hasBuff ? 1 : 0}`;
     const existing = this.cache.get(key);
     if (existing) return existing;
 
@@ -709,22 +709,36 @@ export class SpriteTextureCache {
     canvas.height = h;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      const anim = createDefaultAnim(facing);
-      const vis = { hpRatio: 1, shield: u.shield, hasBuff };
-      const scale = u.isBoss ? 1.55 : 1.5;
-      if (creatureMode) {
-        drawCreaturePuppet(ctx, w / 2, h * 0.84, scale * 1.1, u.team, u.color, u.accentColor, Boolean(u.isBoss), Boolean(u.isSummon), flashing, anim);
-      } else if (u.isSummon) {
-        drawArticulatedSummon(ctx, w / 2, h * 0.84, scale, kind, u.color, u.accentColor, 0.8, flashing, anim, vis);
-      } else if (u.team === 'player' && u.classId) {
-        drawArticulatedHero(ctx, w / 2, h * 0.84, scale, kind, u.color, u.accentColor, 0.8, flashing, anim, vis);
-      } else {
-        drawArticulatedEnemy(ctx, w / 2, h * 0.84, scale, kind, u.color, u.accentColor, 0.8, flashing, Boolean(u.isBoss), anim, vis);
-      }
+      this.drawUnitToCanvas(ctx, u, kind, w, h, facing, flashing, creatureMode, hasBuff);
     }
     const tex = Texture.from(canvas);
     this.cache.set(key, tex);
     return tex;
+  }
+
+  private drawUnitToCanvas(
+    ctx: CanvasRenderingContext2D,
+    u: CombatUnit,
+    kind: string,
+    w: number,
+    h: number,
+    facing: IsoFacing,
+    flashing: boolean,
+    creatureMode: boolean,
+    hasBuff: boolean,
+  ): void {
+    const anim = createDefaultAnim(facing);
+    const vis = { hpRatio: 1, shield: u.shield, hasBuff };
+    const scale = u.isBoss ? 1.55 : 1.5;
+    if (creatureMode) {
+      drawCreaturePuppet(ctx, w / 2, h * 0.84, scale * 1.1, u.team, u.color, u.accentColor, Boolean(u.isBoss), Boolean(u.isSummon), flashing, anim);
+    } else if (u.isSummon) {
+      drawArticulatedSummon(ctx, w / 2, h * 0.84, scale, kind, u.color, u.accentColor, 0.8, flashing, anim, vis);
+    } else if (u.team === 'player' && u.classId) {
+      drawArticulatedHero(ctx, w / 2, h * 0.84, scale, kind, u.color, u.accentColor, 0.8, flashing, anim, vis);
+    } else {
+      drawArticulatedEnemy(ctx, w / 2, h * 0.84, scale, kind, u.color, u.accentColor, 0.8, flashing, Boolean(u.isBoss), anim, vis);
+    }
   }
 
   public getHeroTexture(classId: string, color: string, accent: string, facing: IsoFacing): Texture {

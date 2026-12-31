@@ -1,2 +1,1 @@
-- Shields on non-Summoner classes do not have a duration yet (only `Earthen Ward` uses the new timed shield duration: `2t`). Migrate remaining shield spells to pass `duration` when appropriate.
-- when a spell is in cooldown it is still possible to select it with the shortcut (not cast only select, so not too bad but annoying)
+

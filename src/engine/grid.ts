@@ -112,7 +112,8 @@ export function findPath(
   const queue: { pos: GridPos; path: GridPos[] }[] = [{ pos: start, path: [] }];
 
   while (queue.length > 0) {
-    const cur = queue.shift()!;
+    const cur = queue.shift();
+    if (!cur) break;
     for (const d of CARDINAL_DIRS) {
       const next: GridPos = { x: cur.pos.x + d.x, y: cur.pos.y + d.y };
       if (!inBounds(next, width, height)) continue;
@@ -135,6 +136,23 @@ export function findPath(
  * Blocked by `wall` tiles and living units (except caster & target tiles).
  * `water` does NOT block LoS.
  */
+function collectAxisCrossings(
+  fromCoord: number,
+  toCoord: number,
+  origin: number,
+  delta: number,
+  ts: number[],
+): void {
+  if (delta === 0) return;
+  const step = delta > 0 ? 1 : -1;
+  const start = fromCoord + (delta > 0 ? 1 : 0);
+  const end = delta > 0 ? toCoord : toCoord + 1;
+  for (let c = start; delta > 0 ? c <= end : c >= end; c += step) {
+    const t = (c - origin) / delta;
+    if (t > 1e-9 && t < 1 - 1e-9) ts.push(t);
+  }
+}
+
 export function hasLineOfSight(
   from: GridPos,
   to: GridPos,
@@ -154,27 +172,13 @@ export function hasLineOfSight(
 
   const x0 = from.x + 0.5;
   const y0 = from.y + 0.5;
-  const x1 = to.x + 0.5;
-  const y1 = to.y + 0.5;
-  const dx = x1 - x0;
-  const dy = y1 - y0;
+  const dx = to.x + 0.5 - x0;
+  const dy = to.y + 0.5 - y0;
 
   // Collect exact t values where the ray crosses grid cell boundaries (ignores corner grazes)
   const ts: number[] = [0, 1];
-  if (dx !== 0) {
-    const stepX = dx > 0 ? 1 : -1;
-    for (let x = from.x + (dx > 0 ? 1 : 0); dx > 0 ? x <= to.x : x >= to.x + 1; x += stepX) {
-      const t = (x - x0) / dx;
-      if (t > 1e-9 && t < 1 - 1e-9) ts.push(t);
-    }
-  }
-  if (dy !== 0) {
-    const stepY = dy > 0 ? 1 : -1;
-    for (let y = from.y + (dy > 0 ? 1 : 0); dy > 0 ? y <= to.y : y >= to.y + 1; y += stepY) {
-      const t = (y - y0) / dy;
-      if (t > 1e-9 && t < 1 - 1e-9) ts.push(t);
-    }
-  }
+  collectAxisCrossings(from.x, to.x, x0, dx, ts);
+  collectAxisCrossings(from.y, to.y, y0, dy, ts);
 
   ts.sort((a, b) => a - b);
   const fromKey = posKey(from);
@@ -246,6 +250,40 @@ export function getSpellRangeCells(
   return cells;
 }
 
+function pushDiamondCells(raw: GridPos[], center: GridPos, radius: number): void {
+  for (let dy = -radius; dy <= radius; dy++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      if (Math.abs(dx) + Math.abs(dy) <= radius) {
+        raw.push({ x: center.x + dx, y: center.y + dy });
+      }
+    }
+  }
+}
+
+function pushDirectionalAoE(
+  raw: GridPos[],
+  casterPos: GridPos,
+  targetPos: GridPos,
+  shape: 'line2' | 'staff' | 'hammer' | 'cone',
+): void {
+  const dx = Math.sign(targetPos.x - casterPos.x);
+  const dy = Math.sign(targetPos.y - casterPos.y);
+  raw.push(targetPos);
+  if (dx === 0 && dy === 0) return;
+  if (shape === 'line2') {
+    raw.push({ x: targetPos.x + dx, y: targetPos.y + dy });
+    return;
+  }
+  if (shape === 'cone') {
+    const bx = targetPos.x + dx;
+    const by = targetPos.y + dy;
+    raw.push({ x: bx, y: by }, { x: bx - dy, y: by + dx }, { x: bx + dy, y: by - dx });
+    return;
+  }
+  raw.push({ x: targetPos.x - dy, y: targetPos.y + dx }, { x: targetPos.x + dy, y: targetPos.y - dx });
+  if (shape === 'hammer') raw.push({ x: targetPos.x + dx, y: targetPos.y + dy });
+}
+
 export function getAoECells(
   casterPos: GridPos,
   targetPos: GridPos,
@@ -273,69 +311,17 @@ export function getAoECells(
       for (const d of CARDINAL_DIRS) raw.push({ x: targetPos.x + d.x, y: targetPos.y + d.y });
       break;
     case 'circle1':
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          if (Math.abs(dx) + Math.abs(dy) <= 1) {
-            raw.push({ x: targetPos.x + dx, y: targetPos.y + dy });
-          }
-        }
-      }
+      pushDiamondCells(raw, targetPos, 1);
       break;
     case 'circle2':
-      for (let dy = -2; dy <= 2; dy++) {
-        for (let dx = -2; dx <= 2; dx++) {
-          if (Math.abs(dx) + Math.abs(dy) <= 2) {
-            raw.push({ x: targetPos.x + dx, y: targetPos.y + dy });
-          }
-        }
-      }
+      pushDiamondCells(raw, targetPos, 2);
       break;
-    case 'line2': {
-      const dx = Math.sign(targetPos.x - casterPos.x);
-      const dy = Math.sign(targetPos.y - casterPos.y);
-      raw.push(targetPos);
-      if (dx !== 0 || dy !== 0) {
-        raw.push({ x: targetPos.x + dx, y: targetPos.y + dy });
-      }
+    case 'line2':
+    case 'staff':
+    case 'hammer':
+    case 'cone':
+      pushDirectionalAoE(raw, casterPos, targetPos, shape);
       break;
-    }
-    case 'staff': {
-      // Zone Bâton (3 cells): target + 2 perpendicular flanks
-      const dx = Math.sign(targetPos.x - casterPos.x);
-      const dy = Math.sign(targetPos.y - casterPos.y);
-      raw.push(targetPos);
-      if (dx !== 0 || dy !== 0) {
-        raw.push({ x: targetPos.x - dy, y: targetPos.y + dx });
-        raw.push({ x: targetPos.x + dy, y: targetPos.y - dx });
-      }
-      break;
-    }
-    case 'hammer': {
-      // Zone Marteau (4 cells): T-shape (staff 3 + 1 tile directly behind target)
-      const dx = Math.sign(targetPos.x - casterPos.x);
-      const dy = Math.sign(targetPos.y - casterPos.y);
-      raw.push(targetPos);
-      if (dx !== 0 || dy !== 0) {
-        raw.push({ x: targetPos.x - dy, y: targetPos.y + dx });
-        raw.push({ x: targetPos.x + dy, y: targetPos.y - dx });
-        raw.push({ x: targetPos.x + dx, y: targetPos.y + dy });
-      }
-      break;
-    }
-    case 'cone': {
-      // Zone Pyramide / Estoc Brûlant (4 cells): target + 3 tiles directly behind target (NOT 5 tiles)
-      const dx = Math.sign(targetPos.x - casterPos.x);
-      const dy = Math.sign(targetPos.y - casterPos.y);
-      raw.push(targetPos);
-      if (dx !== 0 || dy !== 0) {
-        const bx = targetPos.x + dx;
-        const by = targetPos.y + dy;
-        raw.push({ x: bx, y: by });
-        raw.push({ x: bx - dy, y: by + dx });
-        raw.push({ x: bx + dy, y: by - dx });
-      }
-      break;
-    }
   }
   return raw.filter((p) => inBounds(p, width, height));
 }

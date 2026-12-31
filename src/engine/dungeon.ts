@@ -49,6 +49,43 @@ export function calcEnemyGuile(baseGuile: number, tier: GuileTier, enemyLevel: n
   return Math.round(baseGuile + (Math.max(1, enemyLevel) - 1) * GUILE_GROWTH_PER_LEVEL[tier]);
 }
 
+function sumBlessingModifiers(blessings: Blessing[], setBonus: ReturnType<typeof getActiveSetBonuses>) {
+  const mods = {
+    startShield: setBonus.startShield,
+    pushDamageMult: 1,
+    rangeBonus: 0,
+    lifestealPct: 0,
+    healBonusPct: setBonus.healBonusPct,
+    damageBonusPct: setBonus.damageBonusPct,
+    roundStartHeal: 0,
+    apOnKill: 0,
+    poisonMult: 0,
+    poisonDurationBonus: 0,
+    trapDamageMult: 0,
+    trapPushBonus: 0,
+    glyphDurationBonus: 0,
+    glyphEffectMult: 0,
+    vulnerableExtraPct: 0,
+    lockTaxReduction: 0,
+    collisionVulnerable: false,
+  };
+  for (const b of blessings) {
+    const m = b.modifier;
+    const keys = [
+      'startShield', 'pushDamageMult', 'rangeBonus', 'lifestealPct', 'healBonusPct',
+      'damageBonusPct', 'roundStartHeal', 'apOnKill', 'poisonMult', 'poisonDurationBonus',
+      'trapDamageMult', 'trapPushBonus', 'glyphDurationBonus', 'glyphEffectMult',
+      'vulnerableExtraPct', 'lockTaxReduction',
+    ] as const;
+    for (const k of keys) {
+      const val = m[k];
+      if (val) mods[k] += val;
+    }
+    if (m.collisionVulnerable) mods.collisionVulnerable = true;
+  }
+  return mods;
+}
+
 export function createHeroUnit(
   hero: Hero,
   pos: GridPos,
@@ -57,44 +94,26 @@ export function createHeroUnit(
 ): CombatUnit {
   const stats = getEffectiveStats(hero, blessings);
   const setBonus = getActiveSetBonuses(hero);
-  let startShield = setBonus.startShield;
-  let pushDamageMult = 1;
-  let rangeBonus = stats.range;
-  let lifestealPct = 0;
-  let healBonusPct = setBonus.healBonusPct;
-  let damageBonusPct = setBonus.damageBonusPct;
-  let roundStartHeal = 0;
-  let apOnKill = 0;
-  let poisonMult = 0;
-  let poisonDurationBonus = 0;
-  let trapDamageMult = 0;
-  let trapPushBonus = 0;
-  let glyphDurationBonus = 0;
-  let glyphEffectMult = 0;
-  let vulnerableExtraPct = 0;
-  let lockTaxReduction = 0;
-  let collisionVulnerable = false;
-
-  for (const b of blessings) {
-    const m = b.modifier;
-    if (m.startShield) startShield += m.startShield;
-    if (m.pushDamageMult) pushDamageMult += m.pushDamageMult;
-    if (m.rangeBonus) rangeBonus += m.rangeBonus;
-    if (m.lifestealPct) lifestealPct += m.lifestealPct;
-    if (m.healBonusPct) healBonusPct += m.healBonusPct;
-    if (m.damageBonusPct) damageBonusPct += m.damageBonusPct;
-    if (m.roundStartHeal) roundStartHeal += m.roundStartHeal;
-    if (m.apOnKill) apOnKill += m.apOnKill;
-    if (m.poisonMult) poisonMult += m.poisonMult;
-    if (m.poisonDurationBonus) poisonDurationBonus += m.poisonDurationBonus;
-    if (m.trapDamageMult) trapDamageMult += m.trapDamageMult;
-    if (m.trapPushBonus) trapPushBonus += m.trapPushBonus;
-    if (m.glyphDurationBonus) glyphDurationBonus += m.glyphDurationBonus;
-    if (m.glyphEffectMult) glyphEffectMult += m.glyphEffectMult;
-    if (m.vulnerableExtraPct) vulnerableExtraPct += m.vulnerableExtraPct;
-    if (m.lockTaxReduction) lockTaxReduction += m.lockTaxReduction;
-    if (m.collisionVulnerable) collisionVulnerable = true;
-  }
+  const {
+    startShield,
+    pushDamageMult,
+    rangeBonus: bonusRange,
+    lifestealPct,
+    healBonusPct,
+    damageBonusPct,
+    roundStartHeal,
+    apOnKill,
+    poisonMult,
+    poisonDurationBonus,
+    trapDamageMult,
+    trapPushBonus,
+    glyphDurationBonus,
+    glyphEffectMult,
+    vulnerableExtraPct,
+    lockTaxReduction,
+    collisionVulnerable,
+  } = sumBlessingModifiers(blessings, setBonus);
+  const rangeBonus = stats.range + bonusRange;
 
   return {
     id: hero.id,
@@ -166,6 +185,33 @@ export interface DungeonRoomOptions {
   excludeSilhouettes?: ArenaSilhouette[];
 }
 
+function resolveEnemyForcedKind(
+  dungeonId: DungeonId,
+  roomIndex: number,
+  idx: number,
+  isBossUnit: boolean,
+  bossKind: EnemyKind,
+): EnemyKind | undefined {
+  if (isBossUnit) return bossKind;
+  if (roomIndex === 0 && dungeonId === 'wooling_hollow' && idx === 0) return 'wooling';
+  return undefined;
+}
+
+function computeAvgPartyLevel(party: Hero[]): number {
+  if (party.length === 0) return 1;
+  return Math.max(1, Math.round(party.reduce((s, h) => s + h.level, 0) / party.length));
+}
+
+function resolveRoomName(
+  opts: DungeonRoomOptions | undefined,
+  dungeon: (typeof DUNGEONS)[DungeonId],
+  roomIndex: number,
+  isBossRoom: boolean,
+): string {
+  if (opts?.roomName) return opts.roomName;
+  return isBossRoom ? dungeon.bossTitle : dungeon.skirmishNames[roomIndex % dungeon.skirmishNames.length];
+}
+
 export function generateDungeonRoom(
   roomIndex: number,
   party: Hero[],
@@ -179,10 +225,7 @@ export function generateDungeonRoom(
   const diff = DIFFICULTIES[difficulty];
   const isBossRoom = opts?.isBoss ?? roomIndex === TOTAL_DUNGEON_ROOMS - 1;
   const isElite = Boolean(opts?.isElite && !isBossRoom);
-  const avgPartyLevel = Math.max(
-    1,
-    Math.round(party.length > 0 ? party.reduce((s, h) => s + h.level, 0) / party.length : 1),
-  );
+  const avgPartyLevel = computeAvgPartyLevel(party);
 
   const baseCount = isBossRoom ? 3 : Math.min(5, 3 + Math.min(roomIndex, 2));
   const enemyCount = !isBossRoom && roomIndex >= 1 ? baseCount + diff.extraEnemies : baseCount;
@@ -193,7 +236,7 @@ export function generateDungeonRoom(
     selectArenaSilhouette(roomArchetypes, dungeonId, isBossRoom, Math.random, opts?.excludeSilhouettes);
   const arena = generateTacticalArena(archetype, dungeonId, isBossRoom);
 
-  const heroSpawns = [arena.prepTiles[0], arena.prepTiles[1], arena.prepTiles[2], arena.prepTiles[3]];
+  const heroSpawns = arena.prepTiles.slice(0, 4);
   const heroUnits = party.map((h, idx) =>
     createHeroUnit(h, heroSpawns[idx % heroSpawns.length], blessings, opts?.heroHp?.[h.id]),
   );
@@ -201,13 +244,6 @@ export function generateDungeonRoom(
   const actualCount = Math.min(roomArchetypes.length, arena.enemySpots.length);
   const enemyUnits = roomArchetypes.slice(0, actualCount).map((archId, idx) => {
     const isBossUnit = isBossRoom && idx === 0;
-    const isEliteUnit = isElite && idx === 0;
-    const forcedKind: EnemyKind | undefined =
-      isBossUnit
-        ? dungeon.bossKind
-        : roomIndex === 0 && dungeonId === 'wooling_hollow' && idx === 0
-          ? 'wooling'
-          : undefined;
     return generateProceduralMonster({
       biomeId: dungeonId,
       archetypeId: archId,
@@ -215,18 +251,16 @@ export function generateDungeonRoom(
       difficulty,
       index: idx,
       pos: arena.enemySpots[idx],
-      isElite: isEliteUnit,
+      isElite: isElite && idx === 0,
       isBoss: isBossUnit,
-      forcedEnemyKind: forcedKind,
+      forcedEnemyKind: resolveEnemyForcedKind(dungeonId, roomIndex, idx, isBossUnit, dungeon.bossKind),
     });
   });
 
   return {
     roomIndex,
     totalRooms: opts?.totalRooms ?? TOTAL_DUNGEON_ROOMS,
-    roomName:
-      opts?.roomName ??
-      (isBossRoom ? dungeon.bossTitle : dungeon.skirmishNames[roomIndex % dungeon.skirmishNames.length]),
+    roomName: resolveRoomName(opts, dungeon, roomIndex, isBossRoom),
     isBossRoom,
     isElite,
     dungeonId,

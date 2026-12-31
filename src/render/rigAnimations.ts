@@ -43,6 +43,20 @@ function smoothstep(k: number): number {
   return k * k * (3 - 2 * k);
 }
 
+function interpField(a: number | undefined, b: number | undefined, fallback: number, k: number): number {
+  return lerp(a ?? fallback, b ?? fallback, k);
+}
+
+function interpBone(a: BoneTransform | undefined, b: BoneTransform | undefined, k: number): BoneTransform {
+  return {
+    x: interpField(a?.x, b?.x, 0, k),
+    y: interpField(a?.y, b?.y, 0, k),
+    rot: interpField(a?.rot, b?.rot, 0, k),
+    scaleX: interpField(a?.scaleX, b?.scaleX, 1, k),
+    scaleY: interpField(a?.scaleY, b?.scaleY, 1, k),
+  };
+}
+
 function sampleClip(keys: Keyframe[], rawT: number, loop: boolean): RigPose {
   const t = loop ? ((rawT % 1) + 1) % 1 : Math.max(0, Math.min(1, rawT));
   let prev = keys[0];
@@ -59,18 +73,10 @@ function sampleClip(keys: Keyframe[], rawT: number, loop: boolean): RigPose {
   const span = next.t - prev.t;
   const k = span > 0.0001 ? smoothstep((t - prev.t) / span) : 0;
   const out: RigPose = {};
-
   for (const bone of ALL_BONES) {
-    const a: BoneTransform | undefined = prev.pose[bone];
-    const b: BoneTransform | undefined = next.pose[bone];
-    if (!a && !b) continue;
-    out[bone] = {
-      x: lerp(a?.x ?? 0, b?.x ?? 0, k),
-      y: lerp(a?.y ?? 0, b?.y ?? 0, k),
-      rot: lerp(a?.rot ?? 0, b?.rot ?? 0, k),
-      scaleX: lerp(a?.scaleX ?? 1, b?.scaleX ?? 1, k),
-      scaleY: lerp(a?.scaleY ?? 1, b?.scaleY ?? 1, k),
-    };
+    const a = prev.pose[bone];
+    const b = next.pose[bone];
+    if (a || b) out[bone] = interpBone(a, b, k);
   }
   return out;
 }

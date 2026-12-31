@@ -1,7 +1,7 @@
 import { SoundEngine } from './audio.ts';
 import { pickMysteryEvent } from './data/events.ts';
 import { HUB_MAPS } from './data/hubMaps.ts';
-import { CRAFTING_RECIPES, rollLootItem } from './data/items.ts';
+import { CRAFTING_RECIPES, MATERIAL_ORDER, rollLootItem } from './data/items.ts';
 import { getScaledSpell, getUnitSpell, SPELLS } from './data/spells.ts';
 import { chooseNextAlliedSummonAction, chooseNextEnemyAction } from './engine/ai.ts';
 import {
@@ -44,6 +44,7 @@ import {
   getSpellRangeCells,
 } from './engine/grid.ts';
 import { facingFromDelta, gridToScreen, inBounds, posKey, samePos, screenToGrid } from './engine/iso.ts';
+import { ALL_SILHOUETTES } from './engine/mapGen.ts';
 import {
   addMaterials,
   buyShopItem,
@@ -97,6 +98,7 @@ import {
   type MaterialId,
   type MysteryEvent,
   type SaveState,
+  type HubMap,
   type TrainingConfig,
 } from './types.ts';
 import { getTileInspectInfo, HudView } from './ui/hud.ts';
@@ -179,7 +181,11 @@ class GameApp {
     this.sound.setTrack('town');
     this.hubVisualPos = { ...this.save.hubPos };
 
-    this.canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+    const canvasEl = document.getElementById('game-canvas');
+    if (!(canvasEl instanceof HTMLCanvasElement)) {
+      throw new Error('Missing #game-canvas element');
+    }
+    this.canvas = canvasEl;
     this.renderer = new PixiRenderer(this.canvas);
     void this.renderer.init();
     this.hud = new HudView({
@@ -502,56 +508,7 @@ class GameApp {
       this.panning = false;
     });
 
-    this.canvas.addEventListener('mousemove', (e) => {
-      if (this.panning) {
-        this.renderer.panX = this.panOrigX + (e.clientX - this.panStartX);
-        this.renderer.panY = this.panOrigY + (e.clientY - this.panStartY);
-        return;
-      }
-      if (this.modalOpen) {
-        this.hoverCell = null;
-        this.hud.setInspectUnit(null);
-        return;
-      }
-      const rect = this.canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
-      const cell = screenToGrid(sx, sy, this.renderer.iso);
-      const grid = this.mode === 'hub' ? HUB_MAPS[this.save.currentHubMap] : this.combat;
-      this.hoverCell = grid && inBounds(cell, grid.width, grid.height) ? cell : null;
-
-      if (this.mode === 'hub') {
-        const map = HUB_MAPS[this.save.currentHubMap];
-        const anvil = map.npcs.find((n) => n.role === 'anvil');
-        if (anvil) {
-          const ac = gridToScreen(anvil.pos, this.renderer.iso);
-          const s = this.renderer.iso.tileW / 56;
-          if (Math.abs(sx - ac.x) <= 22 * s && sy >= ac.y - 36 * s && sy <= ac.y + 8 * s) {
-            this.hoverCell = { ...anvil.pos };
-          }
-        }
-        const hit = this.resolveHubInteractable(map, this.hoverCell, sx, sy);
-        this.hoveredInteractableId = hit?.id ?? null;
-        const overNpc = Boolean(this.hoverCell && map.npcs.some((n) => samePos(n.pos, this.hoverCell!)));
-        const overExit = Boolean(this.hoverCell && map.exits.some((ex) => samePos(ex.pos, this.hoverCell!)));
-        const overPortal = Boolean(this.hoverCell && map.portal && samePos(map.portal.pos, this.hoverCell));
-        this.canvas.style.cursor = hit || overNpc || overExit || overPortal ? 'pointer' : 'default';
-      } else {
-        this.hoveredInteractableId = null;
-        this.canvas.style.cursor = 'default';
-      }
-
-      if (this.mode === 'combat' && this.combat && this.hoverCell) {
-        const u = getUnitAt(this.combat, this.hoverCell);
-        this.hoveredBoardUnitId = u?.id ?? null;
-        this.hud.setHoveredTimelineBadge(this.hoveredBoardUnitId);
-        this.updateInspectPillForUnit(this.hoveredBoardUnitId ?? this.hoveredTimelineUnitId);
-      } else {
-        this.hoveredBoardUnitId = null;
-        this.hud.setHoveredTimelineBadge(null);
-        this.hud.setInspectUnit(null);
-      }
-    });
+    this.canvas.addEventListener('mousemove', (e) => this.handleCanvasMouseMove(e));
 
     this.canvas.addEventListener('mouseleave', () => {
       this.hoverCell = null;
@@ -575,64 +532,127 @@ class GameApp {
       }
     });
 
-    window.addEventListener('keydown', (e) => {
-      if (this.modalOpen) {
-        if (e.key === 'Escape' && !this.modalLocked) this.closeModal();
-        return;
-      }
-      if (e.code === 'KeyT') {
-        const on = this.renderer.toggleTacticalMode();
-        this.hud.showToast(on ? 'Tactical Mode: On' : 'Tactical Mode: Off');
-        return;
-      }
-      if (e.code === 'KeyC') {
-        const on = this.renderer.toggleCreatureMode();
-        this.hud.showToast(on ? 'Creature Mode: On' : 'Creature Mode: Off');
-        this.refreshHud();
-        return;
-      }
-      if (this.mode !== 'combat' || !this.combat || this.enemyActing) return;
+    window.addEventListener('keydown', (e) => this.handleWindowKeyDown(e));
+  }
 
-      if (e.code === 'Space') {
-        e.preventDefault();
-        if (this.combat.phase === 'prep') {
-          this.beginCombatPhase();
-        } else {
-          this.handleEndTurn();
-        }
-        return;
+  private handleCanvasMouseMove(e: MouseEvent): void {
+    if (this.panning) {
+      this.renderer.panX = this.panOrigX + (e.clientX - this.panStartX);
+      this.renderer.panY = this.panOrigY + (e.clientY - this.panStartY);
+      return;
+    }
+    if (this.modalOpen) {
+      this.hoverCell = null;
+      this.hud.setInspectUnit(null);
+      return;
+    }
+    const rect = this.canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const cell = screenToGrid(sx, sy, this.renderer.iso);
+    const grid = this.mode === 'hub' ? HUB_MAPS[this.save.currentHubMap] : this.combat;
+    this.hoverCell = grid && inBounds(cell, grid.width, grid.height) ? cell : null;
+
+    if (this.mode === 'hub') {
+      this.updateHubHover(sx, sy);
+    } else {
+      this.hoveredInteractableId = null;
+      this.canvas.style.cursor = 'default';
+    }
+    this.updateCombatHover();
+  }
+
+  private updateHubHover(sx: number, sy: number): void {
+    const map = HUB_MAPS[this.save.currentHubMap];
+    const anvil = map.npcs.find((n) => n.role === 'anvil');
+    if (anvil) {
+      const ac = gridToScreen(anvil.pos, this.renderer.iso);
+      const s = this.renderer.iso.tileW / 56;
+      if (Math.abs(sx - ac.x) <= 22 * s && sy >= ac.y - 36 * s && sy <= ac.y + 8 * s) {
+        this.hoverCell = { ...anvil.pos };
       }
-      if (e.key === 'Escape') {
-        this.selectedSpellId = null;
-        this.transposeFirstPos = null;
-        this.refreshHud();
-        return;
-      }
-      const digitMatch = /^Digit([0-9])$/.exec(e.code);
-      if (digitMatch && this.combat.phase === 'active') {
-        const d = Number(digitMatch[1]);
-        const baseIdx = d === 0 ? 9 : d - 1;
-        const idx = e.shiftKey ? baseIdx + 10 : baseIdx;
-        const active = getActiveUnit(this.combat);
-        if (active && active.team === 'player') {
-          const heroRef = active.heroId ? this.save.party.find((h) => h.id === active.heroId) : undefined;
-          const unlocked = active.spellIds.filter((sid) => {
-            const sp = SPELLS[sid];
-            return sp ? active.level >= sp.unlockLevel : false;
-          });
-          const custom = heroRef?.spellBarOrder ?? [];
-          const ordered = custom.length
-            ? [...custom.filter((id) => unlocked.includes(id)), ...unlocked.filter((id) => !custom.includes(id))]
-            : unlocked;
-          const sid = ordered[idx];
-          if (sid) {
-            this.selectedSpellId = this.selectedSpellId === sid ? null : sid;
-            this.sound.play('click');
-            this.refreshHud();
-          }
-        }
-      }
+    }
+    const hit = this.resolveHubInteractable(map, this.hoverCell, sx, sy);
+    this.hoveredInteractableId = hit?.id ?? null;
+    const hc = this.hoverCell;
+    const overTarget = Boolean(
+      hit ||
+        (hc && map.npcs.some((n) => samePos(n.pos, hc))) ||
+        (hc && map.exits.some((ex) => samePos(ex.pos, hc))) ||
+        (hc && map.portal && samePos(map.portal.pos, hc)),
+    );
+    this.canvas.style.cursor = overTarget ? 'pointer' : 'default';
+  }
+
+  private updateCombatHover(): void {
+    if (this.mode === 'combat' && this.combat && this.hoverCell) {
+      const u = getUnitAt(this.combat, this.hoverCell);
+      this.hoveredBoardUnitId = u?.id ?? null;
+      this.hud.setHoveredTimelineBadge(this.hoveredBoardUnitId);
+      this.updateInspectPillForUnit(this.hoveredBoardUnitId ?? this.hoveredTimelineUnitId);
+      return;
+    }
+    this.hoveredBoardUnitId = null;
+    this.hud.setHoveredTimelineBadge(null);
+    this.hud.setInspectUnit(null);
+  }
+
+  private handleWindowKeyDown(e: KeyboardEvent): void {
+    if (this.modalOpen) {
+      if (e.key === 'Escape' && !this.modalLocked) this.closeModal();
+      return;
+    }
+    if (e.code === 'KeyT') {
+      this.hud.showToast(this.renderer.toggleTacticalMode() ? 'Tactical Mode: On' : 'Tactical Mode: Off');
+      return;
+    }
+    if (e.code === 'KeyC') {
+      this.hud.showToast(this.renderer.toggleCreatureMode() ? 'Creature Mode: On' : 'Creature Mode: Off');
+      this.refreshHud();
+      return;
+    }
+    if (this.mode !== 'combat' || !this.combat || this.enemyActing) return;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (this.combat.phase === 'prep') this.beginCombatPhase();
+      else this.handleEndTurn();
+      return;
+    }
+    if (e.key === 'Escape') {
+      this.selectedSpellId = null;
+      this.transposeFirstPos = null;
+      this.refreshHud();
+      return;
+    }
+    this.handleSpellShortcutKey(e);
+  }
+
+  private resolveActiveSpellOrder(active: CombatState['units'][number]): string[] {
+    const heroRef = active.heroId ? this.save.party.find((h) => h.id === active.heroId) : undefined;
+    const unlocked = active.spellIds.filter((sid) => {
+      const sp = SPELLS[sid];
+      return sp ? active.level >= sp.unlockLevel : false;
     });
+    const custom = heroRef?.spellBarOrder ?? [];
+    if (!custom.length) return unlocked;
+    return [...custom.filter((id) => unlocked.includes(id)), ...unlocked.filter((id) => !custom.includes(id))];
+  }
+
+  private handleSpellShortcutKey(e: KeyboardEvent): void {
+    if (!this.combat || this.combat.phase !== 'active' || this.enemyActing) return;
+    const digitMatch = /^Digit([0-9])$/.exec(e.code);
+    const active = digitMatch ? getActiveUnit(this.combat) : undefined;
+    if (!digitMatch || !active || active.team !== 'player') return;
+    const d = Number(digitMatch[1]);
+    const idx = (d === 0 ? 9 : d - 1) + (e.shiftKey ? 10 : 0);
+    const sid = this.resolveActiveSpellOrder(active)[idx];
+    if (!sid) return;
+    const s = getScaledSpell(sid, active.spellRanks?.[sid] ?? 1);
+    if (!s || active.ap < s.apCost || (active.cooldowns[sid] ?? 0) > 0 || (active.castsThisTurn[sid] ?? 0) >= s.maxCastsPerTurn) return;
+    this.selectedSpellId = this.selectedSpellId === sid ? null : sid;
+    this.transposeFirstPos = null;
+    this.sound.play('click');
+    this.refreshHud();
   }
 
   private updateInspectPillForUnit(unitId: string | null): void {
@@ -740,6 +760,42 @@ class GameApp {
     }
   }
 
+  private findShortestHubPath(map: HubMap, candidates: GridPos[], blocked: Set<string>): GridPos[] {
+    let bestPath: GridPos[] = [];
+    for (const a of candidates) {
+      const p = findPath(this.save.hubPos, a, map.tiles, blocked);
+      if (p.length > 0 && (bestPath.length === 0 || p.length < bestPath.length)) bestPath = p;
+    }
+    return bestPath;
+  }
+
+  private tryWalkToHubNpc(map: HubMap, targetCell: GridPos): boolean {
+    const npc = map.npcs.find((n) => samePos(n.pos, targetCell));
+    if (!npc) return false;
+    const approachCandidates: GridPos[] = npc.interactCells ?? [
+      { x: npc.pos.x + 1, y: npc.pos.y },
+      { x: npc.pos.x - 1, y: npc.pos.y },
+      { x: npc.pos.x, y: npc.pos.y + 1 },
+      { x: npc.pos.x, y: npc.pos.y - 1 },
+    ];
+    const alreadyClose = npc.interactCells
+      ? npc.interactCells.some((ac) => samePos(this.save.hubPos, ac))
+      : Math.abs(this.save.hubPos.x - npc.pos.x) + Math.abs(this.save.hubPos.y - npc.pos.y) <= 2;
+    if (alreadyClose) {
+      this.sound.play('click');
+      this.openModal(() => this.hud.openNpcModal(npc, this.save));
+      return true;
+    }
+    const blocked = new Set(map.npcs.filter((n) => n.id !== npc.id).map((n) => posKey(n.pos)));
+    const bestPath = this.findShortestHubPath(map, approachCandidates, blocked);
+    if (bestPath.length > 0) {
+      this.hubWalkPath = bestPath;
+      this.pendingNpcId = npc.id;
+      this.sound.play('step');
+    }
+    return true;
+  }
+
   private handleHubClick(cell: GridPos, sx: number, sy: number): void {
     const map = HUB_MAPS[this.save.currentHubMap];
     let targetCell = cell;
@@ -764,11 +820,7 @@ class GameApp {
         return;
       }
       const blocked = new Set(map.npcs.map((n) => posKey(n.pos)));
-      let bestPath: GridPos[] = [];
-      for (const a of interactable.approachCells) {
-        const p = findPath(this.save.hubPos, a, map.tiles, blocked);
-        if (p.length > 0 && (bestPath.length === 0 || p.length < bestPath.length)) bestPath = p;
-      }
+      const bestPath = this.findShortestHubPath(map, interactable.approachCells, blocked);
       if (bestPath.length > 0) {
         this.hubWalkPath = bestPath;
         this.pendingInteractableId = interactable.id;
@@ -778,36 +830,7 @@ class GameApp {
     }
 
     if (!inMap) return;
-
-    const npc = map.npcs.find((n) => samePos(n.pos, targetCell));
-    if (npc) {
-      const approachCandidates: GridPos[] = npc.interactCells ?? [
-        { x: npc.pos.x + 1, y: npc.pos.y },
-        { x: npc.pos.x - 1, y: npc.pos.y },
-        { x: npc.pos.x, y: npc.pos.y + 1 },
-        { x: npc.pos.x, y: npc.pos.y - 1 },
-      ];
-      const alreadyClose = npc.interactCells
-        ? npc.interactCells.some((ac) => samePos(this.save.hubPos, ac))
-        : Math.abs(this.save.hubPos.x - npc.pos.x) + Math.abs(this.save.hubPos.y - npc.pos.y) <= 2;
-      if (alreadyClose) {
-        this.sound.play('click');
-        this.openModal(() => this.hud.openNpcModal(npc, this.save));
-        return;
-      }
-      const blocked = new Set(map.npcs.filter((n) => n.id !== npc.id).map((n) => posKey(n.pos)));
-      let bestPath: GridPos[] = [];
-      for (const a of approachCandidates) {
-        const p = findPath(this.save.hubPos, a, map.tiles, blocked);
-        if (p.length > 0 && (bestPath.length === 0 || p.length < bestPath.length)) bestPath = p;
-      }
-      if (bestPath.length > 0) {
-        this.hubWalkPath = bestPath;
-        this.pendingNpcId = npc.id;
-        this.sound.play('step');
-      }
-      return;
-    }
+    if (this.tryWalkToHubNpc(map, targetCell)) return;
 
     if (map.portal && samePos(map.portal.pos, cell)) {
       if (Math.abs(this.save.hubPos.x - cell.x) + Math.abs(this.save.hubPos.y - cell.y) <= 1) {
@@ -945,7 +968,8 @@ class GameApp {
     }
     let lootMsg = '';
     if (choice.grantLoot) {
-      const layer = this.expeditionMap.nodes.find((n) => n.id === this.expeditionMap!.currentNodeId)?.layer ?? 1;
+      const currentNodeId = this.expeditionMap.currentNodeId;
+      const layer = this.expeditionMap.nodes.find((n) => n.id === currentNodeId)?.layer ?? 1;
       const item = rollLootItem(layer, true);
       this.save.inventory.push(item);
       this.runLoot.push(item);
@@ -998,7 +1022,8 @@ class GameApp {
 
     this.combat = generateDungeonRoom(roomIndex, this.save.party, this.runBlessings, opts);
     if (this.combat.archetype) {
-      this.runUsedArenas.push(this.combat.archetype as ArenaSilhouette);
+      const sil = ALL_SILHOUETTES.find((s) => s === this.combat?.archetype);
+      if (sil) this.runUsedArenas.push(sil);
     }
     this.sound.setTrack(this.combat.isBossRoom ? 'boss' : 'dungeon');
     this.unitVisualPos.clear();
@@ -1101,6 +1126,65 @@ class GameApp {
     this.maybeTriggerEnemyTurn();
   }
 
+  private handlePrepClick(state: CombatState, cell: GridPos): void {
+    const clickedUnit = getUnitAt(state, cell);
+    const isSelectable = (u: typeof clickedUnit): u is NonNullable<typeof clickedUnit> =>
+      Boolean(u && (state.isTraining || u.team === 'player'));
+    if (!this.selectedPrepHeroId) {
+      if (isSelectable(clickedUnit)) {
+        this.selectedPrepHeroId = clickedUnit.id;
+        this.sound.play('click');
+      }
+      return;
+    }
+    if (clickedUnit?.id === this.selectedPrepHeroId) {
+      this.selectedPrepHeroId = null;
+      return;
+    }
+    if (!placeOrSwapUnitInPrep(state, this.selectedPrepHeroId, cell)) {
+      if (isSelectable(clickedUnit)) this.selectedPrepHeroId = clickedUnit.id;
+      return;
+    }
+    for (const u of state.units) {
+      if (state.isTraining || u.team === 'player') this.unitVisualPos.set(u.id, { ...u.pos });
+    }
+    this.sound.play('step');
+    this.selectedPrepHeroId = null;
+  }
+
+  private handleTransposeClick(state: CombatState, active: CombatState['units'][number], spellId: string, cell: GridPos): void {
+    const clickedUnit = getUnitAt(state, cell);
+    if (!this.transposeFirstPos) {
+      if (isValidTransposeFirstTarget(active, clickedUnit)) {
+        this.transposeFirstPos = { ...cell };
+        this.sound.play('click');
+        this.hud.showToast('Select second unit to swap');
+      } else {
+        this.hud.showToast('Select your summon or self');
+      }
+      return;
+    }
+    if (samePos(this.transposeFirstPos, cell)) {
+      this.transposeFirstPos = null;
+      this.refreshHud();
+      return;
+    }
+    const firstUnit = getUnitAt(state, this.transposeFirstPos);
+    if (!firstUnit || !isValidTransposeSecondTarget(active, firstUnit, clickedUnit)) {
+      this.hud.showToast('Select another owned summon or self');
+      return;
+    }
+    const res = castSpell(state, active.id, spellId, this.transposeFirstPos, cell);
+    if (res.ok) {
+      this.processCombatEvents(res.events);
+      this.selectedSpellId = null;
+      this.transposeFirstPos = null;
+      this.handleAfterPlayerAction();
+    } else if (res.reason) {
+      this.hud.showToast(res.reason);
+    }
+  }
+
   private handleCombatClick(cell: GridPos): void {
     const state = this.combat;
     if (!state) return;
@@ -1111,72 +1195,18 @@ class GameApp {
       }
       return;
     }
-
     if (state.phase === 'prep') {
-      const clickedUnit = getUnitAt(state, cell);
-      const canSelect = (u: typeof clickedUnit) => Boolean(u && (state.isTraining || u.team === 'player'));
-      if (canSelect(clickedUnit) && !this.selectedPrepHeroId) {
-        this.selectedPrepHeroId = clickedUnit!.id;
-        this.sound.play('click');
-        return;
-      }
-      if (this.selectedPrepHeroId) {
-        if (clickedUnit && clickedUnit.id === this.selectedPrepHeroId) {
-          this.selectedPrepHeroId = null;
-          return;
-        }
-        const ok = placeOrSwapUnitInPrep(state, this.selectedPrepHeroId, cell);
-        if (ok) {
-          for (const u of state.units) {
-            if (state.isTraining || u.team === 'player') this.unitVisualPos.set(u.id, { ...u.pos });
-          }
-          this.sound.play('step');
-          this.selectedPrepHeroId = null;
-        } else if (canSelect(clickedUnit)) {
-          this.selectedPrepHeroId = clickedUnit!.id;
-        }
-      }
+      this.handlePrepClick(state, cell);
       return;
     }
-
     if (state.phase !== 'active') return;
     const active = getActiveUnit(state);
     if (!active || active.team !== 'player') return;
 
-    // Spell cast
     if (this.selectedSpellId) {
       const selSpell = getUnitSpell(active, this.selectedSpellId);
       if (selSpell?.effects.some((e) => e.kind === 'transpose')) {
-        const clickedUnit = getUnitAt(state, cell);
-        if (!this.transposeFirstPos) {
-          if (isValidTransposeFirstTarget(active, clickedUnit)) {
-            this.transposeFirstPos = { ...cell };
-            this.sound.play('click');
-            this.hud.showToast('Select second unit to swap');
-          } else {
-            this.hud.showToast('Select your summon or self');
-          }
-          return;
-        }
-        if (samePos(this.transposeFirstPos, cell)) {
-          this.transposeFirstPos = null;
-          this.refreshHud();
-          return;
-        }
-        const firstUnit = getUnitAt(state, this.transposeFirstPos);
-        if (!firstUnit || !isValidTransposeSecondTarget(active, firstUnit, clickedUnit)) {
-          this.hud.showToast('Select another owned summon or self');
-          return;
-        }
-        const res = castSpell(state, active.id, this.selectedSpellId, this.transposeFirstPos, cell);
-        if (res.ok) {
-          this.processCombatEvents(res.events);
-          this.selectedSpellId = null;
-          this.transposeFirstPos = null;
-          this.handleAfterPlayerAction();
-        } else if (res.reason) {
-          this.hud.showToast(res.reason);
-        }
+        this.handleTransposeClick(state, active, this.selectedSpellId, cell);
         return;
       }
       const res = castSpell(state, active.id, this.selectedSpellId, cell);
@@ -1244,63 +1274,47 @@ class GameApp {
     void this.runEnemyTurnLoop(token);
   }
 
-  private async runEnemyTurnLoop(token: number): Promise<void> {
-    const initialActive = this.combat ? getActiveUnit(this.combat) : undefined;
-    if (!initialActive?.isTrainingDummy) {
-      await sleep(360);
+  private executeSingleAiStep(): boolean {
+    if (!this.combat) return false;
+    const active = getActiveUnit(this.combat);
+    if (!active || (active.team !== 'enemy' && !active.isSummon)) return false;
+    const action = active.isSummon
+      ? chooseNextAlliedSummonAction(this.combat)
+      : chooseNextEnemyAction(this.combat);
+    if (!action) return false;
+    const res = action.kind === 'move'
+      ? moveUnit(this.combat, active.id, action.target)
+      : castSpell(this.combat, active.id, action.spellId, action.target);
+    if (res.ok) {
+      if (action.kind === 'move') this.sound.play('step');
+      this.processCombatEvents(res.events);
     }
-    while (token === this.runToken && this.combat && this.combat.phase === 'active') {
-      const active = getActiveUnit(this.combat);
-      if (!active || (active.team !== 'enemy' && !active.isSummon)) break;
+    return true;
+  }
 
-      const action = active.isSummon
-        ? chooseNextAlliedSummonAction(this.combat)
-        : chooseNextEnemyAction(this.combat);
-      if (!action) break;
-
-      if (action.kind === 'move') {
-        const res = moveUnit(this.combat, active.id, action.target);
-        if (res.ok) {
-          this.sound.play('step');
-          this.processCombatEvents(res.events);
-        }
-      } else {
-        const res = castSpell(this.combat, active.id, action.spellId, action.target);
-        if (res.ok) {
-          this.processCombatEvents(res.events);
-        }
-      }
+  private async runEnemyTurnLoop(token: number): Promise<void> {
+    if (!(this.combat ? getActiveUnit(this.combat) : undefined)?.isTrainingDummy) await sleep(360);
+    while (token === this.runToken && this.combat?.phase === 'active') {
+      if (!this.executeSingleAiStep()) break;
       this.refreshHud();
-      if (this.checkPostActionOutcome()) {
-        this.enemyActing = false;
-        return;
-      }
+      if (this.checkPostActionOutcome()) { this.enemyActing = false; return; }
       // oxlint-disable-next-line no-await-in-loop -- intentional sequential AI turn animation
       await sleep(420);
     }
 
-    if (token !== this.runToken || !this.combat) {
-      this.enemyActing = false;
-      return;
-    }
+    this.enemyActing = false;
+    if (token !== this.runToken || !this.combat) return;
     if (this.combat.phase !== 'active') {
-      this.enemyActing = false;
       this.refreshHud();
       this.checkPostActionOutcome();
       return;
     }
-    const events = endTurn(this.combat);
-    this.processCombatEvents(events);
-    this.enemyActing = false;
+    this.processCombatEvents(endTurn(this.combat));
     this.refreshHud();
     if (this.checkPostActionOutcome()) return;
-
     const next = getActiveUnit(this.combat);
-    if (next && (next.team === 'enemy' || next.isSummon) && this.combat.phase === 'active') {
-      this.maybeTriggerEnemyTurn();
-    } else if (next && next.team === 'player') {
-      this.sound.play('turn');
-    }
+    if (next && (next.team === 'enemy' || next.isSummon) && this.combat.phase === 'active') this.maybeTriggerEnemyTurn();
+    else if (next?.team === 'player') this.sound.play('turn');
   }
 
   private checkPostActionOutcome(): boolean {
@@ -1339,8 +1353,8 @@ class GameApp {
         }
         addMaterials(this.save, materials);
         for (const [k, v] of Object.entries(materials)) {
-          const id = k as MaterialId;
-          if (typeof v === 'number' && v > 0) {
+          const id = MATERIAL_ORDER.find((m) => m === k);
+          if (id && typeof v === 'number' && v > 0) {
             this.runMaterials[id] = (this.runMaterials[id] ?? 0) + v;
           }
         }
@@ -1427,25 +1441,173 @@ class GameApp {
     return false;
   }
 
+  private handleSpellVisualEvent(ev: Extract<CombatEvent, { type: 'spell' }>): void {
+    const spell = getScaledSpell(ev.spellId);
+    const casterAnim = this.unitAnims.get(ev.casterId);
+    if (casterAnim) {
+      const fromSc = gridToScreen(ev.from, this.renderer.iso);
+      const toSc = gridToScreen(ev.to, this.renderer.iso);
+      const dx = toSc.x - fromSc.x;
+      const dy = toSc.y - fromSc.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const isSupport = Boolean(
+        spell && (spell.targetKind === 'self' || spell.targetKind === 'ally' || spell.vfx === 'heal' || spell.vfx === 'shield' || !spell.effects.some((e) => e.kind === 'damage')),
+      );
+      casterAnim.facing = facingFromDelta(ev.to.x - ev.from.x, ev.to.y - ev.from.y, casterAnim.facing);
+      casterAnim.attackKind = isSupport ? 'support' : 'attack';
+      casterAnim.attackTimer = isSupport ? SUPPORT_DURATION : ATTACK_DURATION;
+      if (!isSupport) {
+        casterAnim.lungeX = (dx / len) * 14;
+        casterAnim.lungeY = (dy / len) * 10;
+      }
+    }
+    if (!spell) return;
+    this.vfxList.push({ from: ev.from, to: ev.to, area: ev.area, color: spell.color, kind: spell.vfx, life: 0.42, maxLife: 0.42 });
+    const sfx = spell.vfx === 'heal' ? 'heal' : spell.vfx === 'shield' ? 'shield' : spell.vfx === 'beam' ? 'magic' : spell.vfx === 'shockwave' ? 'slam' : 'hit';
+    this.sound.play(sfx);
+  }
+
+  private formatDamageVisual(ev: Extract<CombatEvent, { type: 'damage' }>): { text: string; color: string; total: number; isCollision: boolean } {
+    const total = ev.amount + ev.shieldAbsorbed;
+    const isCollision = ev.damageType === 'collision';
+    const el = ev.element ?? (ev.damageType !== 'collision' && ev.damageType !== 'poison' ? ev.damageType : undefined);
+    const elMeta = el ? ELEMENTS[el] : undefined;
+    const color = isCollision ? '#f39c12' : elMeta ? elMeta.color : '#22c55e';
+    const icon = isCollision ? ' 💥' : elMeta ? ` ${elMeta.icon}` : ' ☠️';
+    const critPrefix = ev.isCrit ? 'CRIT! ' : '';
+    const text = total === 0 ? `IMMUNE${icon}` : ev.shieldAbsorbed > 0 ? `${critPrefix}-${total}${icon} (${ev.shieldAbsorbed}🛡)` : `${critPrefix}-${ev.amount}${icon}`;
+    return { text, color, total, isCollision };
+  }
+
+  private handleDamageVisualEvent(
+    ev: Extract<CombatEvent, { type: 'damage' }>,
+    nextStack: (unitId: string) => { yOffset: number; delay: number },
+  ): void {
+    this.unitFlash.set(ev.unitId, 0.16);
+    const targetAnim = this.unitAnims.get(ev.unitId);
+    if (targetAnim) {
+      targetAnim.hitTimer = 0.32;
+      targetAnim.recoilX = (Math.random() > 0.5 ? 1 : -1) * 7;
+      targetAnim.recoilY = -3;
+    }
+    const sc = gridToScreen(ev.pos, this.renderer.iso);
+    const { text, color, total, isCollision } = this.formatDamageVisual(ev);
+    const st = nextStack(ev.unitId);
+    const life = ev.isCrit ? 1.85 : 1.7;
+    this.floatingTexts.push({
+      unitId: ev.unitId, x: sc.x, y: sc.y - 54 - st.yOffset, text, color,
+      life, maxLife: life, holdTime: ev.isCrit ? 1.2 : 1.1,
+      fontSize: ev.isCrit ? 28 : 22, isCrit: ev.isCrit, delay: st.delay,
+    });
+    if (isCollision || total >= 24 || ev.isCrit) {
+      this.hitStopTimer = 0.055;
+      this.shakeTimer = 0.18;
+      this.shakeIntensity = isCollision ? 6.5 : 3.8;
+    }
+    this.spawnParticles(sc.x, sc.y - 24, color, 9);
+  }
+
+  private pushStatusFloatingText(
+    ev: Extract<CombatEvent, { type: 'status' }>,
+    nextStack: (unitId: string) => { yOffset: number; delay: number },
+  ): void {
+    const sc = gridToScreen(ev.pos, this.renderer.iso);
+    const st = nextStack(ev.unitId);
+    const stat = ev.drainResult?.stat;
+    const isDrain = stat === 'ap' || stat === 'mp';
+    const text = stat === 'ap' ? `${ev.label} ★` : stat === 'mp' ? `${ev.label} 🥾` : ev.label;
+    const color = stat === 'ap' ? '#38bdf8' : stat === 'mp' ? '#2dd4bf' : ev.color;
+    const life = isDrain ? 1.8 : 1.65;
+    this.floatingTexts.push({
+      unitId: ev.unitId, x: sc.x, y: sc.y - 54 - st.yOffset,
+      text, color, life, maxLife: life,
+      holdTime: isDrain ? 1.15 : 1.05, fontSize: isDrain ? 21 : 18, delay: st.delay,
+    });
+  }
+
+  private handleStatusOrZoneVisualEvent(
+    ev: CombatEvent,
+    nextStack: (unitId: string) => { yOffset: number; delay: number },
+  ): void {
+    if (ev.type === 'status') {
+      this.pushStatusFloatingText(ev, nextStack);
+      return;
+    }
+    if (ev.type === 'zone_place' || ev.type === 'zone_trigger') {
+      const sc = gridToScreen(ev.pos, this.renderer.iso);
+      const isTrig = ev.type === 'zone_trigger';
+      const color = isTrig ? '#fde047' : ev.zoneKind === 'trap' ? '#f59e0b' : '#c084fc';
+      this.floatingTexts.push({
+        x: sc.x, y: sc.y - (isTrig ? 46 : 42),
+        text: isTrig ? `⚡ ${ev.name}` : ev.name, color,
+        life: 1.65, maxLife: 1.65, holdTime: 1.05, fontSize: 18,
+      });
+      this.sound.play(isTrig ? (ev.zoneKind === 'trap' ? 'slam' : 'magic') : 'shield');
+      return;
+    }
+    if (ev.type === 'boss_phase') {
+      const sc = gridToScreen(ev.pos, this.renderer.iso);
+      this.floatingTexts.push({ unitId: ev.unitId, x: sc.x, y: sc.y - 76, text: ev.label, color: '#f59e0b', life: 1.9, maxLife: 1.9, holdTime: 1.25, fontSize: 24, isCrit: true });
+      this.hud.showTurnBanner('👑 Royal Gobking enters Phase 2!', true);
+      this.sound.play('slam');
+      this.shakeTimer = 0.35; this.shakeIntensity = 7;
+      this.spawnParticles(sc.x, sc.y - 26, '#f59e0b', 18);
+    }
+  }
+
+  private pushBadgeEvent(
+    ev: Extract<CombatEvent, { type: 'shield' | 'buff' | 'tackle' }>,
+    nextStack: (unitId: string) => { yOffset: number; delay: number },
+  ): void {
+    const sc = gridToScreen(ev.pos, this.renderer.iso);
+    const st = nextStack(ev.unitId);
+    const meta =
+      ev.type === 'shield'
+        ? { text: `+${ev.amount} 🛡`, color: '#5dade2', fontSize: 22 }
+        : ev.type === 'buff'
+          ? { text: ev.label, color: '#f9e79f', fontSize: 18 }
+          : { text: `🔒 -${ev.mpTax}MP -${ev.apTax}AP`, color: '#fbbf24', fontSize: 20 };
+    this.floatingTexts.push({
+      unitId: ev.unitId, x: sc.x, y: sc.y - 54 - st.yOffset,
+      ...meta, life: 1.7, maxLife: 1.7, holdTime: 1.1, delay: st.delay,
+    });
+  }
+
+  private processSingleCombatEvent(
+    ev: CombatEvent,
+    nextStack: (unitId: string) => { yOffset: number; delay: number },
+  ): void {
+    if (ev.type === 'spell') { this.handleSpellVisualEvent(ev); return; }
+    if (ev.type === 'damage') { this.handleDamageVisualEvent(ev, nextStack); return; }
+    if (ev.type === 'heal' && ev.amount > 0) {
+      const sc = gridToScreen(ev.pos, this.renderer.iso);
+      const color = ev.element ? ELEMENTS[ev.element].color : '#2ecc71';
+      const st = nextStack(ev.unitId);
+      this.floatingTexts.push({ unitId: ev.unitId, x: sc.x, y: sc.y - 54 - st.yOffset, text: `+${ev.amount}${ev.element ? ` ${ELEMENTS[ev.element].icon}` : ''}`, color, life: 1.7, maxLife: 1.7, holdTime: 1.1, fontSize: 22, delay: st.delay });
+      this.spawnParticles(sc.x, sc.y - 22, color, 6);
+      return;
+    }
+    if (ev.type === 'shield' || ev.type === 'buff' || ev.type === 'tackle') {
+      this.pushBadgeEvent(ev, nextStack);
+      return;
+    }
+    if (ev.type === 'death') {
+      const u = this.combat?.units.find((x) => x.id === ev.unitId);
+      if (u) this.dyingUnits.push({ unit: u, pos: { ...ev.pos }, facing: this.unitAnims.get(u.id)?.facing ?? 'se', progress: 0 });
+      return;
+    }
+    this.handleStatusOrZoneVisualEvent(ev, nextStack);
+  }
+
   private processCombatEvents(events: CombatEvent[]): void {
-    // Clear stale floating texts on any unit hit by this batch (keep unrelated units' texts)
     const affectedUnitIds = new Set<string>();
     for (const ev of events) {
-      if (
-        ev.type === 'damage' ||
-        (ev.type === 'heal' && ev.amount > 0) ||
-        ev.type === 'shield' ||
-        ev.type === 'buff' ||
-        ev.type === 'status' ||
-        ev.type === 'tackle'
-      ) {
+      if (ev.type === 'damage' || (ev.type === 'heal' && ev.amount > 0) || ev.type === 'shield' || ev.type === 'buff' || ev.type === 'status' || ev.type === 'tackle') {
         affectedUnitIds.add(ev.unitId);
       }
     }
     if (affectedUnitIds.size > 0) {
-      this.floatingTexts = this.floatingTexts.filter(
-        (ft) => !ft.unitId || !affectedUnitIds.has(ft.unitId),
-      );
+      this.floatingTexts = this.floatingTexts.filter((ft) => !ft.unitId || !affectedUnitIds.has(ft.unitId));
     }
     const unitStack = new Map<string, number>();
     const nextStack = (unitId: string): { yOffset: number; delay: number } => {
@@ -1453,256 +1615,7 @@ class GameApp {
       unitStack.set(unitId, idx + 1);
       return { yOffset: idx * 28, delay: idx * 0.06 };
     };
-
-    for (const ev of events) {
-      if (ev.type === 'log') {
-        // Structured log entries are already recorded inside CombatState.logGroups
-      } else if (ev.type === 'spell') {
-        const spell = getScaledSpell(ev.spellId);
-        const casterAnim = this.unitAnims.get(ev.casterId);
-        if (casterAnim) {
-          const fromSc = gridToScreen(ev.from, this.renderer.iso);
-          const toSc = gridToScreen(ev.to, this.renderer.iso);
-          const dx = toSc.x - fromSc.x;
-          const dy = toSc.y - fromSc.y;
-          const len = Math.hypot(dx, dy) || 1;
-          const isSupport = Boolean(
-            spell &&
-              (spell.targetKind === 'self' ||
-                spell.targetKind === 'ally' ||
-                spell.vfx === 'heal' ||
-                spell.vfx === 'shield' ||
-                !spell.effects.some((e) => e.kind === 'damage')),
-          );
-          casterAnim.facing = facingFromDelta(ev.to.x - ev.from.x, ev.to.y - ev.from.y, casterAnim.facing);
-          casterAnim.attackKind = isSupport ? 'support' : 'attack';
-          casterAnim.attackTimer = isSupport ? SUPPORT_DURATION : ATTACK_DURATION;
-          if (!isSupport) {
-            casterAnim.lungeX = (dx / len) * 14;
-            casterAnim.lungeY = (dy / len) * 10;
-          }
-        }
-        if (spell) {
-          this.vfxList.push({
-            from: ev.from,
-            to: ev.to,
-            area: ev.area,
-            color: spell.color,
-            kind: spell.vfx,
-            life: 0.42,
-            maxLife: 0.42,
-          });
-          if (spell.vfx === 'heal') this.sound.play('heal');
-          else if (spell.vfx === 'shield') this.sound.play('shield');
-          else if (spell.vfx === 'beam') this.sound.play('magic');
-          else if (spell.vfx === 'shockwave') this.sound.play('slam');
-          else this.sound.play('hit');
-        }
-      } else if (ev.type === 'damage') {
-        this.unitFlash.set(ev.unitId, 0.16);
-        const targetAnim = this.unitAnims.get(ev.unitId);
-        if (targetAnim) {
-          targetAnim.hitTimer = 0.32;
-          targetAnim.recoilX = (Math.random() > 0.5 ? 1 : -1) * 7;
-          targetAnim.recoilY = -3;
-        }
-        const sc = gridToScreen(ev.pos, this.renderer.iso);
-        const total = ev.amount + ev.shieldAbsorbed;
-        const el =
-          ev.element ?? (ev.damageType !== 'collision' && ev.damageType !== 'poison' ? ev.damageType : undefined);
-        const color =
-          ev.damageType === 'collision'
-            ? '#f39c12'
-            : el
-              ? ELEMENTS[el].color
-              : '#22c55e';
-        const icon =
-          ev.damageType === 'collision' ? ' 💥' : el ? ` ${ELEMENTS[el].icon}` : ' ☠️';
-        const critPrefix = ev.isCrit ? 'CRIT! ' : '';
-        const st = nextStack(ev.unitId);
-        this.floatingTexts.push({
-          unitId: ev.unitId,
-          x: sc.x,
-          y: sc.y - 54 - st.yOffset,
-          text:
-            total === 0
-              ? `IMMUNE${icon}`
-              : ev.shieldAbsorbed > 0
-                ? `${critPrefix}-${total}${icon} (${ev.shieldAbsorbed}🛡)`
-                : `${critPrefix}-${ev.amount}${icon}`,
-          color,
-          life: ev.isCrit ? 1.85 : 1.7,
-          maxLife: ev.isCrit ? 1.85 : 1.7,
-          holdTime: ev.isCrit ? 1.2 : 1.1,
-          fontSize: ev.isCrit ? 28 : 22,
-          isCrit: ev.isCrit,
-          delay: st.delay,
-        });
-        if (ev.damageType === 'collision' || total >= 24 || ev.isCrit) {
-          this.hitStopTimer = 0.055;
-          this.shakeTimer = 0.18;
-          this.shakeIntensity = ev.damageType === 'collision' ? 6.5 : 3.8;
-        }
-        this.spawnParticles(sc.x, sc.y - 24, color, 9);
-      } else if (ev.type === 'heal' && ev.amount > 0) {
-        const sc = gridToScreen(ev.pos, this.renderer.iso);
-        const color = ev.element ? ELEMENTS[ev.element].color : '#2ecc71';
-        const icon = ev.element ? ` ${ELEMENTS[ev.element].icon}` : '';
-        const st = nextStack(ev.unitId);
-        this.floatingTexts.push({
-          unitId: ev.unitId,
-          x: sc.x,
-          y: sc.y - 54 - st.yOffset,
-          text: `+${ev.amount}${icon}`,
-          color,
-          life: 1.7,
-          maxLife: 1.7,
-          holdTime: 1.1,
-          fontSize: 22,
-          delay: st.delay,
-        });
-        this.spawnParticles(sc.x, sc.y - 22, color, 6);
-      } else if (ev.type === 'shield') {
-        const sc = gridToScreen(ev.pos, this.renderer.iso);
-        const st = nextStack(ev.unitId);
-        this.floatingTexts.push({
-          unitId: ev.unitId,
-          x: sc.x,
-          y: sc.y - 54 - st.yOffset,
-          text: `+${ev.amount} 🛡`,
-          color: '#5dade2',
-          life: 1.7,
-          maxLife: 1.7,
-          holdTime: 1.1,
-          fontSize: 22,
-          delay: st.delay,
-        });
-      } else if (ev.type === 'buff') {
-        const sc = gridToScreen(ev.pos, this.renderer.iso);
-        const st = nextStack(ev.unitId);
-        this.floatingTexts.push({
-          unitId: ev.unitId,
-          x: sc.x,
-          y: sc.y - 54 - st.yOffset,
-          text: ev.label,
-          color: '#f9e79f',
-          life: 1.65,
-          maxLife: 1.65,
-          holdTime: 1.05,
-          fontSize: 18,
-          delay: st.delay,
-        });
-      } else if (ev.type === 'status') {
-        const sc = gridToScreen(ev.pos, this.renderer.iso);
-        const st = nextStack(ev.unitId);
-        if (ev.drainResult?.stat === 'ap') {
-          this.floatingTexts.push({
-            unitId: ev.unitId,
-            x: sc.x,
-            y: sc.y - 54 - st.yOffset,
-            text: `${ev.label} ★`,
-            color: '#38bdf8',
-            life: 1.8,
-            maxLife: 1.8,
-            holdTime: 1.15,
-            fontSize: 21,
-            delay: st.delay,
-          });
-        } else if (ev.drainResult?.stat === 'mp') {
-          this.floatingTexts.push({
-            unitId: ev.unitId,
-            x: sc.x,
-            y: sc.y - 54 - st.yOffset,
-            text: `${ev.label} 🥾`,
-            color: '#2dd4bf',
-            life: 1.8,
-            maxLife: 1.8,
-            holdTime: 1.15,
-            fontSize: 21,
-            delay: st.delay,
-          });
-        } else {
-          this.floatingTexts.push({
-            unitId: ev.unitId,
-            x: sc.x,
-            y: sc.y - 54 - st.yOffset,
-            text: ev.label,
-            color: ev.color,
-            life: 1.65,
-            maxLife: 1.65,
-            holdTime: 1.05,
-            fontSize: 18,
-            delay: st.delay,
-          });
-        }
-      } else if (ev.type === 'zone_place') {
-        const sc = gridToScreen(ev.pos, this.renderer.iso);
-        this.floatingTexts.push({
-          x: sc.x,
-          y: sc.y - 42,
-          text: ev.name,
-          color: ev.zoneKind === 'trap' ? '#f59e0b' : '#c084fc',
-          life: 1.65,
-          maxLife: 1.65,
-          holdTime: 1.05,
-          fontSize: 18,
-        });
-        this.sound.play('shield');
-      } else if (ev.type === 'zone_trigger') {
-        const sc = gridToScreen(ev.pos, this.renderer.iso);
-        this.floatingTexts.push({
-          x: sc.x,
-          y: sc.y - 46,
-          text: `⚡ ${ev.name}`,
-          color: '#fde047',
-          life: 1.65,
-          maxLife: 1.65,
-          holdTime: 1.05,
-          fontSize: 18,
-        });
-        this.sound.play(ev.zoneKind === 'trap' ? 'slam' : 'magic');
-      } else if (ev.type === 'tackle') {
-        const sc = gridToScreen(ev.pos, this.renderer.iso);
-        const st = nextStack(ev.unitId);
-        this.floatingTexts.push({
-          unitId: ev.unitId,
-          x: sc.x,
-          y: sc.y - 54 - st.yOffset,
-          text: `🔒 -${ev.mpTax}MP -${ev.apTax}AP`,
-          color: '#fbbf24',
-          life: 1.75,
-          maxLife: 1.75,
-          holdTime: 1.1,
-          fontSize: 20,
-          delay: st.delay,
-        });
-      } else if (ev.type === 'boss_phase') {
-        const sc = gridToScreen(ev.pos, this.renderer.iso);
-        this.floatingTexts.push({
-          unitId: ev.unitId,
-          x: sc.x,
-          y: sc.y - 76,
-          text: ev.label,
-          color: '#f59e0b',
-          life: 1.9,
-          maxLife: 1.9,
-          holdTime: 1.25,
-          fontSize: 24,
-          isCrit: true,
-        });
-        this.hud.showTurnBanner('👑 Royal Gobking enters Phase 2!', true);
-        this.sound.play('slam');
-        this.shakeTimer = 0.35;
-        this.shakeIntensity = 7;
-        this.spawnParticles(sc.x, sc.y - 26, '#f59e0b', 18);
-      } else if (ev.type === 'death') {
-        const u = this.combat?.units.find((x) => x.id === ev.unitId);
-        if (u) {
-          const anim = this.unitAnims.get(u.id);
-          this.dyingUnits.push({ unit: u, pos: { ...ev.pos }, facing: anim?.facing ?? 'se', progress: 0 });
-        }
-      }
-    }
+    for (const ev of events) this.processSingleCombatEvent(ev, nextStack);
   }
 
   private loop(ts: number): void {
@@ -1715,65 +1628,128 @@ class GameApp {
     requestAnimationFrame((next) => this.loop(next));
   }
 
+  private stepHubWalk(dt: number): boolean {
+    if (this.mode !== 'hub' || this.hubWalkPath.length === 0) return false;
+    this.hubWalkTimer += dt;
+    if (this.hubWalkTimer < 0.14) return false;
+    this.hubWalkTimer = 0;
+    const next = this.hubWalkPath.shift();
+    if (!next) return true;
+    this.hubPlayerAnim.facing = facingFromDelta(next.x - this.save.hubPos.x, next.y - this.save.hubPos.y, this.hubPlayerAnim.facing);
+    this.save.hubPos = { ...next };
+    const map = HUB_MAPS[this.save.currentHubMap];
+    const exit = map.exits.find((e) => samePos(e.pos, next));
+    if (exit) {
+      this.hubWalkPath = [];
+      this.pendingNpcId = null; this.pendingInteractableId = null; this.pendingPortal = false;
+      this.hoveredInteractableId = null;
+      this.save.currentHubMap = exit.targetMap;
+      this.save.hubPos = { ...exit.targetSpawn };
+      this.hubVisualPos = { ...exit.targetSpawn };
+      this.hoverCell = null; this.particles = [];
+      this.renderer.panX = 0; this.renderer.panY = 0;
+      persistSave(this.save);
+      this.sound.play('turn');
+      this.refreshHud();
+      return true;
+    }
+    if (this.hubWalkPath.length > 0) return false;
+    persistSave(this.save);
+    this.resolvePendingHubArrival(map);
+    return false;
+  }
+
+  private resolvePendingHubArrival(map: (typeof HUB_MAPS)[keyof typeof HUB_MAPS]): void {
+    if (this.pendingInteractableId) {
+      const it = map.interactables?.find((x) => x.id === this.pendingInteractableId);
+      this.pendingInteractableId = null;
+      if (it) this.triggerHubInteractable(map, it);
+      return;
+    }
+    if (this.pendingNpcId) {
+      const npc = map.npcs.find((n) => n.id === this.pendingNpcId);
+      this.pendingNpcId = null;
+      if (npc) this.openModal(() => this.hud.openNpcModal(npc, this.save));
+      return;
+    }
+    if (this.pendingPortal) {
+      this.pendingPortal = false;
+      this.startNewRun();
+    }
+  }
+
+  private stepCombatUnitAnims(dt: number): void {
+    if (!this.combat) return;
+    for (const u of this.combat.units) {
+      const cur = this.unitVisualPos.get(u.id);
+      let anim = this.unitAnims.get(u.id);
+      if (!anim) {
+        anim = createDefaultAnim(u.team === 'player' ? 'se' : 'nw');
+        this.unitAnims.set(u.id, anim);
+      }
+      if (!cur) {
+        this.unitVisualPos.set(u.id, { ...u.pos });
+      } else {
+        const dx = u.pos.x - cur.x;
+        const dy = u.pos.y - cur.y;
+        const moving = Math.hypot(dx, dy) > 0.04;
+        anim.moving = moving;
+        if (moving) {
+          anim.walkPhase += dt * 7.5;
+          anim.facing = facingFromDelta(dx, dy, anim.facing);
+        }
+        cur.x += dx * Math.min(1, dt * 14);
+        cur.y += dy * Math.min(1, dt * 14);
+      }
+      anim.attackTimer = Math.max(0, anim.attackTimer - dt);
+      anim.hitTimer = Math.max(0, anim.hitTimer - dt);
+      anim.lungeX *= Math.max(0, 1 - dt * 12);
+      anim.lungeY *= Math.max(0, 1 - dt * 12);
+      anim.recoilX *= Math.max(0, 1 - dt * 14);
+      anim.recoilY *= Math.max(0, 1 - dt * 14);
+    }
+  }
+
+  private stepTransientEffects(dt: number): void {
+    for (const dy of this.dyingUnits) dy.progress += dt * 1.9;
+    this.dyingUnits = this.dyingUnits.filter((dy) => dy.progress < 1);
+
+    for (const [id, t] of this.unitFlash) {
+      const next = t - dt;
+      if (next <= 0) this.unitFlash.delete(id);
+      else this.unitFlash.set(id, next);
+    }
+
+    for (const ft of this.floatingTexts) {
+      if ((ft.delay ?? 0) > 0) {
+        ft.delay = Math.max(0, (ft.delay ?? 0) - dt);
+        continue;
+      }
+      const elapsed = ft.maxLife - ft.life;
+      ft.y -= (elapsed < ft.holdTime ? 14 : 26) * dt;
+      ft.life -= dt;
+    }
+    this.floatingTexts = this.floatingTexts.filter((ft) => ft.life > 0);
+
+    for (const v of this.vfxList) v.life -= dt;
+    this.vfxList = this.vfxList.filter((v) => v.life > 0);
+
+    for (const p of this.particles) {
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += (p.gravity ?? 120) * dt;
+      p.life -= dt;
+    }
+    this.particles = this.particles.filter((p) => p.life > 0);
+    if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+  }
+
   private update(dt: number): void {
-    // Hit-stop freeze frame (visuals only)
     if (this.hitStopTimer > 0) {
       this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
       return;
     }
-
-    // Hub walk stepping
-    if (this.mode === 'hub' && this.hubWalkPath.length > 0) {
-      this.hubWalkTimer += dt;
-      if (this.hubWalkTimer >= 0.14) {
-        this.hubWalkTimer = 0;
-        const next = this.hubWalkPath.shift()!;
-        const dx = next.x - this.save.hubPos.x;
-        const dy = next.y - this.save.hubPos.y;
-        this.hubPlayerAnim.facing = facingFromDelta(dx, dy, this.hubPlayerAnim.facing);
-        this.save.hubPos = { ...next };
-        const map = HUB_MAPS[this.save.currentHubMap];
-
-        // Check map exit transition
-        const exit = map.exits.find((e) => samePos(e.pos, next));
-        if (exit) {
-          this.hubWalkPath = [];
-          this.pendingNpcId = null;
-          this.pendingInteractableId = null;
-          this.pendingPortal = false;
-          this.hoveredInteractableId = null;
-          this.save.currentHubMap = exit.targetMap;
-          this.save.hubPos = { ...exit.targetSpawn };
-          this.hubVisualPos = { ...exit.targetSpawn };
-          this.hoverCell = null;
-          this.particles = [];
-          this.renderer.panX = 0;
-          this.renderer.panY = 0;
-          persistSave(this.save);
-          this.sound.play('turn');
-          this.refreshHud();
-          return;
-        }
-
-        if (this.hubWalkPath.length === 0) {
-          persistSave(this.save);
-          if (this.pendingInteractableId) {
-            const it = map.interactables?.find((x) => x.id === this.pendingInteractableId);
-            this.pendingInteractableId = null;
-            if (it) this.triggerHubInteractable(map, it);
-          } else if (this.pendingNpcId) {
-            const npc = map.npcs.find((n) => n.id === this.pendingNpcId);
-            this.pendingNpcId = null;
-            if (npc) this.openModal(() => this.hud.openNpcModal(npc, this.save));
-          } else if (this.pendingPortal) {
-            this.pendingPortal = false;
-            this.startNewRun();
-          }
-        }
-      }
-    }
-
-    // Smooth hub visual interpolation + walk stride
+    if (this.stepHubWalk(dt)) return;
     const hdx = this.save.hubPos.x - this.hubVisualPos.x;
     const hdy = this.save.hubPos.y - this.hubVisualPos.y;
     const hMoving = Math.hypot(hdx, hdy) > 0.04;
@@ -1783,46 +1759,8 @@ class GameApp {
     this.hubPlayerAnim.hitTimer = Math.max(0, this.hubPlayerAnim.hitTimer - dt);
     this.hubVisualPos.x += hdx * Math.min(1, dt * 14);
     this.hubVisualPos.y += hdy * Math.min(1, dt * 14);
+    this.stepCombatUnitAnims(dt);
 
-    // Smooth combat unit visual interpolation + anim decay
-    if (this.combat) {
-      for (const u of this.combat.units) {
-        const cur = this.unitVisualPos.get(u.id);
-        let anim = this.unitAnims.get(u.id);
-        if (!anim) {
-          anim = createDefaultAnim(u.team === 'player' ? 'se' : 'nw');
-          this.unitAnims.set(u.id, anim);
-        }
-        if (!cur) {
-          this.unitVisualPos.set(u.id, { ...u.pos });
-        } else {
-          const dx = u.pos.x - cur.x;
-          const dy = u.pos.y - cur.y;
-          const moving = Math.hypot(dx, dy) > 0.04;
-          anim.moving = moving;
-          if (moving) {
-            anim.walkPhase += dt * 7.5;
-            anim.facing = facingFromDelta(dx, dy, anim.facing);
-          }
-          cur.x += dx * Math.min(1, dt * 14);
-          cur.y += dy * Math.min(1, dt * 14);
-        }
-        anim.attackTimer = Math.max(0, anim.attackTimer - dt);
-        anim.hitTimer = Math.max(0, anim.hitTimer - dt);
-        anim.lungeX *= Math.max(0, 1 - dt * 12);
-        anim.lungeY *= Math.max(0, 1 - dt * 12);
-        anim.recoilX *= Math.max(0, 1 - dt * 14);
-        anim.recoilY *= Math.max(0, 1 - dt * 14);
-      }
-    }
-
-    // Dying dissolve visuals
-    for (const dy of this.dyingUnits) {
-      dy.progress += dt * 1.9;
-    }
-    this.dyingUnits = this.dyingUnits.filter((dy) => dy.progress < 1);
-
-    // Ambient floating pollen / wisps / embers (skip wide screen particles on indoor void maps)
     const isVoidHub = this.mode === 'hub' && HUB_MAPS[this.save.currentHubMap].backdropMode === 'void';
     this.ambientTimer += dt;
     if (!isVoidHub && this.ambientTimer >= 0.35 && this.particles.length < 48) {
@@ -1841,45 +1779,7 @@ class GameApp {
         gravity: 0,
       });
     }
-
-    // Flash decay
-    for (const [id, t] of this.unitFlash) {
-      const next = t - dt;
-      if (next <= 0) this.unitFlash.delete(id);
-      else this.unitFlash.set(id, next);
-    }
-
-    // Floating text decay (staggered delay + gentle hold-then-fade rise)
-    for (const ft of this.floatingTexts) {
-      if ((ft.delay ?? 0) > 0) {
-        ft.delay = Math.max(0, (ft.delay ?? 0) - dt);
-        continue;
-      }
-      const elapsed = ft.maxLife - ft.life;
-      const speed = elapsed < ft.holdTime ? 14 : 26;
-      ft.y -= speed * dt;
-      ft.life -= dt;
-    }
-    this.floatingTexts = this.floatingTexts.filter((ft) => ft.life > 0);
-
-    // VFX decay
-    for (const v of this.vfxList) {
-      v.life -= dt;
-    }
-    this.vfxList = this.vfxList.filter((v) => v.life > 0);
-
-    // Particles decay
-    for (const p of this.particles) {
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.vy += (p.gravity ?? 120) * dt;
-      p.life -= dt;
-    }
-    this.particles = this.particles.filter((p) => p.life > 0);
-
-    if (this.shakeTimer > 0) {
-      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
-    }
+    this.stepTransientEffects(dt);
   }
 
   private spawnParticles(x: number, y: number, color: string, count: number): void {
@@ -1899,40 +1799,8 @@ class GameApp {
     }
   }
 
-  private render(): void {
-    const shakeX = this.shakeTimer > 0 ? (Math.random() - 0.5) * this.shakeIntensity * 2 : 0;
-    const shakeY = this.shakeTimer > 0 ? (Math.random() - 0.5) * this.shakeIntensity * 2 : 0;
-
-    if (this.mode === 'hub') {
-      const map = HUB_MAPS[this.save.currentHubMap];
-      this.renderer.render({
-        mode: 'hub',
-        time: this.elapsed,
-        hoverCell: this.hoverCell,
-        hubMap: map,
-        hubPlayerPos: this.save.hubPos,
-        hubPlayerVisual: this.hubVisualPos,
-        hubPlayerAnim: this.hubPlayerAnim,
-        hoveredInteractableId: this.hoveredInteractableId,
-        quests: this.save.quests,
-        unitVisualPos: this.unitVisualPos,
-        unitAnims: this.unitAnims,
-        unitFlash: this.unitFlash,
-        dyingUnits: this.dyingUnits,
-        floatingTexts: this.floatingTexts,
-        vfxList: this.vfxList,
-        particles: this.particles,
-        shakeX,
-        shakeY,
-      });
-      return;
-    }
-
-    const state = this.combat!;
-    const active = state.phase === 'active' ? getActiveUnit(state) : undefined;
+  private computeCombatOverlays(state: CombatState, active: CombatState['units'][number] | undefined, spell: ReturnType<typeof getScaledSpell> | null, highlightedUnitId: string | null) {
     const isPlayerActive = Boolean(active && active.team === 'player' && !this.enemyActing);
-    const spell = isPlayerActive && active && this.selectedSpellId ? getScaledSpell(this.selectedSpellId, active.spellRanks?.[this.selectedSpellId] ?? 1) ?? null : null;
-
     let reachableCells: Map<string, GridPos[]> | undefined;
     let hoverLock = null;
     let hoverPath: GridPos[] | undefined;
@@ -1940,44 +1808,59 @@ class GameApp {
     let hoverAoE: GridPos[] | undefined;
     let spellPreviews = undefined;
     let enemyThreat: { moveCells: GridPos[]; attackCells: GridPos[] } | null = null;
-    const highlightedUnitId = this.hoveredTimelineUnitId ?? this.hoveredBoardUnitId;
 
     if (!spell && highlightedUnitId) {
       const hu = state.units.find((u) => u.id === highlightedUnitId && u.alive && u.team === 'enemy');
-      if (hu) {
-        enemyThreat = getEnemyThreatCells(state, hu);
-      }
+      if (hu) enemyThreat = getEnemyThreatCells(state, hu);
     }
-
     if (isPlayerActive && active) {
       if (spell) {
         rangeCells = getSpellRangeCells(active, spell, state.tiles, state.units);
-        if (this.hoverCell) {
-          const hit = rangeCells.find((c) => samePos(c.pos, this.hoverCell!) && c.inLoS);
-          if (hit) {
-            hoverAoE = getAoECells(active.pos, hit.pos, spell.aoe, state.width, state.height);
-            spellPreviews = previewSpellEffect(state, active, spell, hit.pos);
-          }
+        const hc = this.hoverCell;
+        const hit = hc ? rangeCells.find((c) => samePos(c.pos, hc) && c.inLoS) : undefined;
+        if (hit) {
+          hoverAoE = getAoECells(active.pos, hit.pos, spell.aoe, state.width, state.height);
+          spellPreviews = previewSpellEffect(state, active, spell, hit.pos);
         }
       } else if (active.mp > 0) {
         const res = getReachableCellsForUnit(state, active);
         reachableCells = res.cells;
         hoverLock = res.lock;
-        if (this.hoverCell) {
-          hoverPath = reachableCells.get(posKey(this.hoverCell));
-        }
+        if (this.hoverCell) hoverPath = reachableCells.get(posKey(this.hoverCell));
       }
     }
+    return { reachableCells, hoverLock, hoverPath, rangeCells, hoverAoE, spellPreviews, enemyThreat };
+  }
+
+  private render(): void {
+    const shakeX = this.shakeTimer > 0 ? (Math.random() - 0.5) * this.shakeIntensity * 2 : 0;
+    const shakeY = this.shakeTimer > 0 ? (Math.random() - 0.5) * this.shakeIntensity * 2 : 0;
+
+    if (this.mode === 'hub') {
+      const map = HUB_MAPS[this.save.currentHubMap];
+      this.renderer.render({
+        mode: 'hub', time: this.elapsed, hoverCell: this.hoverCell, hubMap: map,
+        hubPlayerPos: this.save.hubPos, hubPlayerVisual: this.hubVisualPos, hubPlayerAnim: this.hubPlayerAnim,
+        hoveredInteractableId: this.hoveredInteractableId, quests: this.save.quests,
+        unitVisualPos: this.unitVisualPos, unitAnims: this.unitAnims, unitFlash: this.unitFlash,
+        dyingUnits: this.dyingUnits, floatingTexts: this.floatingTexts, vfxList: this.vfxList, particles: this.particles,
+        shakeX, shakeY,
+      });
+      return;
+    }
+
+    const state = this.combat;
+    if (!state) return;
+    const active = state.phase === 'active' ? getActiveUnit(state) : undefined;
+    const isPlayerActive = Boolean(active && active.team === 'player' && !this.enemyActing);
+    const spell = isPlayerActive && active && this.selectedSpellId ? getScaledSpell(this.selectedSpellId, active.spellRanks?.[this.selectedSpellId] ?? 1) ?? null : null;
+    const highlightedUnitId = this.hoveredTimelineUnitId ?? this.hoveredBoardUnitId;
+    const { reachableCells, hoverLock, hoverPath, rangeCells, hoverAoE, spellPreviews, enemyThreat } =
+      this.computeCombatOverlays(state, active, spell, highlightedUnitId);
 
     this.renderer.render({
-      mode: 'combat',
-      time: this.elapsed,
-      hoverCell: this.hoverCell,
-      combat: state,
-      activeUnitId: active?.id,
-      highlightedUnitId,
-      enemyThreat,
-      selectedPrepHeroId: this.selectedPrepHeroId,
+      mode: 'combat', time: this.elapsed, hoverCell: this.hoverCell, combat: state,
+      activeUnitId: active?.id, highlightedUnitId, enemyThreat, selectedPrepHeroId: this.selectedPrepHeroId,
       reachableCells,
       hoverLock,
       hoverPath,

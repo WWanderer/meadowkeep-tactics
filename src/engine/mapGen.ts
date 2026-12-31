@@ -64,7 +64,9 @@ const SILHOUETTE_DIMS: Record<ArenaSilhouette, { width: number; height: number }
 };
 
 function resolveSilhouette(archetype: MapArchetype): ArenaSilhouette {
-  return LEGACY_MAP[archetype] ?? (archetype as ArenaSilhouette);
+  const mapped = LEGACY_MAP[archetype];
+  if (mapped) return mapped;
+  return ALL_SILHOUETTES.find((s) => s === archetype) ?? 'grand_courtyard';
 }
 
 function emptyGrid(w: number, h: number): TileType[][] {
@@ -101,134 +103,117 @@ function carveRectVoid(tiles: TileType[][], x0: number, y0: number, x1: number, 
   }
 }
 
+function fillRectFloor(tiles: TileType[][], x0: number, y0: number, x1: number, y1: number): void {
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      if (tiles[y]?.[x]) tiles[y][x] = 'floor';
+    }
+  }
+}
+
+function maskClippedCorners(tiles: TileType[][], w: number, h: number): void {
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (Math.min(x, w - 1 - x) + Math.min(y, h - 1 - y) < 2) tiles[y][x] = 'void';
+    }
+  }
+}
+
+function maskColosseumRing(tiles: TileType[][], w: number, h: number): void {
+  const cx = (w - 1) / 2;
+  const cy = (h - 1) / 2;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const nx = (x - cx) / (w * 0.5);
+      const ny = (y - cy) / (h * 0.5);
+      if (nx * nx + ny * ny > 1.04) tiles[y][x] = 'void';
+      if (Math.abs(x - cx) <= 1 && Math.abs(y - cy) <= 1) tiles[y][x] = 'wall';
+    }
+  }
+}
+
+function maskIsletArchipelago(tiles: TileType[][], w: number, h: number): void {
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) tiles[y][x] = 'water';
+  }
+  const pads: [number, number, number, number][] = [
+    [1, 3, 6, 12],
+    [7, 1, 11, 6],
+    [7, 9, 11, 14],
+    [12, 3, 16, 12],
+  ];
+  for (const [x0, y0, x1, y1] of pads) fillRectFloor(tiles, x0, y0, x1, y1);
+  carveLine(tiles, { x: 5, y: 5 }, { x: 9, y: 4 });
+  carveLine(tiles, { x: 5, y: 10 }, { x: 9, y: 11 });
+  carveLine(tiles, { x: 9, y: 4 }, { x: 13, y: 5 });
+  carveLine(tiles, { x: 9, y: 11 }, { x: 13, y: 10 });
+  carveLine(tiles, { x: 9, y: 6 }, { x: 9, y: 9 });
+  carveRectVoid(tiles, 0, 0, 1, 1);
+  carveRectVoid(tiles, w - 2, 0, w - 1, 1);
+  carveRectVoid(tiles, 0, h - 2, 1, h - 1);
+  carveRectVoid(tiles, w - 2, h - 2, w - 1, h - 1);
+}
+
+function maskSplitCanyon(tiles: TileType[][], w: number, h: number): void {
+  const midX = Math.floor(w / 2);
+  for (let y = 0; y < h; y++) {
+    const isBridge = (y >= 2 && y <= 3) || (y >= 6 && y <= 7) || (y >= 10 && y <= 11);
+    tiles[y][midX - 1] = isBridge ? 'floor' : 'void';
+    tiles[y][midX] = isBridge ? 'floor' : 'water';
+  }
+}
+
+function maskHourglassCauseway(tiles: TileType[][], h: number): void {
+  for (let x = 7; x <= 12; x++) {
+    tiles[0][x] = 'void'; tiles[1][x] = 'void'; tiles[2][x] = 'void';
+    tiles[h - 1][x] = 'void'; tiles[h - 2][x] = 'void'; tiles[h - 3][x] = 'void';
+  }
+  for (let x = 8; x <= 11; x++) {
+    tiles[3][x] = 'void'; tiles[h - 4][x] = 'void';
+  }
+}
+
 function applySilhouetteMask(tiles: TileType[][], sil: ArenaSilhouette): void {
   const h = tiles.length;
   const w = tiles[0].length;
-  const cx = (w - 1) / 2;
-  const cy = (h - 1) / 2;
-
   switch (sil) {
-    case 'grand_courtyard': {
-      // Clipped corners
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const dCorner = Math.min(x, w - 1 - x) + Math.min(y, h - 1 - y);
-          if (dCorner < 2) tiles[y][x] = 'void';
-        }
-      }
+    case 'grand_courtyard':
+      maskClippedCorners(tiles, w, h);
       break;
-    }
-    case 'colosseum_ring': {
-      // Oval arena with central impassable monument/pit
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const nx = (x - cx) / (w * 0.5);
-          const ny = (y - cy) / (h * 0.5);
-          const d = nx * nx + ny * ny;
-          if (d > 1.04) tiles[y][x] = 'void';
-          if (Math.abs(x - cx) <= 1 && Math.abs(y - cy) <= 1) tiles[y][x] = 'wall';
-        }
-      }
+    case 'colosseum_ring':
+      maskColosseumRing(tiles, w, h);
       break;
-    }
-    case 'l_wing_ruins': {
-      // Two wide perpendicular halls meeting at bottom-left elbow
+    case 'l_wing_ruins':
       carveRectVoid(tiles, 8, 0, w - 1, 7);
-      // Keep diagonal outer corner clipped softly
       carveRectVoid(tiles, 0, 0, 1, 1);
       break;
-    }
-    case 'split_canyon': {
-      // Vertical chasm separated by 3 bridges
-      const midX = Math.floor(w / 2);
-      for (let y = 0; y < h; y++) {
-        const isBridge = (y >= 2 && y <= 3) || (y >= 6 && y <= 7) || (y >= 10 && y <= 11);
-        tiles[y][midX - 1] = isBridge ? 'floor' : 'void';
-        tiles[y][midX] = isBridge ? 'floor' : 'water';
-      }
+    case 'split_canyon':
+      maskSplitCanyon(tiles, w, h);
       break;
-    }
-    case 'staggered_terraces': {
-      // Stepped diagonal voids on upper-right & lower-left corners
+    case 'staggered_terraces':
       carveRectVoid(tiles, w - 4, 0, w - 1, 3);
       carveRectVoid(tiles, 0, h - 4, 3, h - 1);
       carveRectVoid(tiles, w - 2, 4, w - 1, 5);
       carveRectVoid(tiles, 0, h - 6, 1, h - 5);
       break;
-    }
-    case 'hourglass_causeway': {
-      // Wide west/east staging zones pinching to a 6-tile center causeway
-      for (let x = 7; x <= 12; x++) {
-        tiles[0][x] = 'void';
-        tiles[1][x] = 'void';
-        tiles[2][x] = 'void';
-        tiles[h - 1][x] = 'void';
-        tiles[h - 2][x] = 'void';
-        tiles[h - 3][x] = 'void';
-      }
-      for (let x = 8; x <= 11; x++) {
-        tiles[3][x] = 'void';
-        tiles[h - 4][x] = 'void';
-      }
+    case 'hourglass_causeway':
+      maskHourglassCauseway(tiles, h);
       break;
-    }
-    case 'pillar_catacombs': {
-      // Regular grid of LoS-blocking columns with wide 2-3 tile aisles
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          if (Math.min(x, w - 1 - x) + Math.min(y, h - 1 - y) < 2) {
-            tiles[y][x] = 'void';
-          }
-        }
-      }
+    case 'pillar_catacombs':
+      maskClippedCorners(tiles, w, h);
       for (const y of [3, 6, 9, 12]) {
-        for (const x of [3, 6, 9, 12]) {
-          tiles[y][x] = 'wall';
-        }
+        for (const x of [3, 6, 9, 12]) tiles[y][x] = 'wall';
       }
       break;
-    }
-    case 'crossroads_plaza': {
-      // Cruciform arena with 4 corner cutouts
+    case 'crossroads_plaza':
       carveRectVoid(tiles, 0, 0, 3, 3);
       carveRectVoid(tiles, w - 4, 0, w - 1, 3);
       carveRectVoid(tiles, 0, h - 4, 3, h - 1);
       carveRectVoid(tiles, w - 4, h - 4, w - 1, h - 1);
       break;
-    }
-    case 'islet_archipelago': {
-      // Water/void sea framing 3-4 connected island pads
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          tiles[y][x] = 'water';
-        }
-      }
-      const pads: [number, number, number, number][] = [
-        [1, 3, 6, 12],
-        [7, 1, 11, 6],
-        [7, 9, 11, 14],
-        [12, 3, 16, 12],
-      ];
-      for (const [x0, y0, x1, y1] of pads) {
-        for (let y = y0; y <= y1; y++) {
-          for (let x = x0; x <= x1; x++) {
-            if (tiles[y]?.[x]) tiles[y][x] = 'floor';
-          }
-        }
-      }
-      // Bridges connecting the islands
-      carveLine(tiles, { x: 5, y: 5 }, { x: 9, y: 4 });
-      carveLine(tiles, { x: 5, y: 10 }, { x: 9, y: 11 });
-      carveLine(tiles, { x: 9, y: 4 }, { x: 13, y: 5 });
-      carveLine(tiles, { x: 9, y: 11 }, { x: 13, y: 10 });
-      carveLine(tiles, { x: 9, y: 6 }, { x: 9, y: 9 });
-      // Trim outer corners into void for non-rectangular silhouette
-      carveRectVoid(tiles, 0, 0, 1, 1);
-      carveRectVoid(tiles, w - 2, 0, w - 1, 1);
-      carveRectVoid(tiles, 0, h - 2, 1, h - 1);
-      carveRectVoid(tiles, w - 2, h - 2, w - 1, h - 1);
+    case 'islet_archipelago':
+      maskIsletArchipelago(tiles, w, h);
       break;
-    }
   }
 }
 
@@ -370,6 +355,16 @@ function placeRandomFloor(
   }
 }
 
+const ARCHETYPE_ARENA_PREFS: Partial<Record<MonsterArchetypeId, readonly ArenaSilhouette[]>> = {
+  sniper: ['split_canyon', 'grand_courtyard', 'hourglass_causeway'],
+  hexer: ['split_canyon', 'grand_courtyard', 'hourglass_causeway'],
+  assassin: ['pillar_catacombs', 'l_wing_ruins', 'staggered_terraces'],
+  skirmisher: ['pillar_catacombs', 'l_wing_ruins', 'staggered_terraces'],
+  locker: ['hourglass_causeway', 'split_canyon', 'colosseum_ring'],
+  bruiser: ['hourglass_causeway', 'split_canyon', 'colosseum_ring'],
+  summoner: ['crossroads_plaza', 'grand_courtyard', 'islet_archipelago'],
+};
+
 export function selectArenaSilhouette(
   archetypes: MonsterArchetypeId[],
   biomeId: DungeonId,
@@ -381,43 +376,25 @@ export function selectArenaSilhouette(
   const excluded = new Set(excludeSilhouettes);
   const scores = new Map<ArenaSilhouette, number>();
   for (const s of ALL_SILHOUETTES) scores.set(s, 1);
+  for (const pref of biome.preferredArenas) scores.set(pref, (scores.get(pref) ?? 0) + 3);
 
-  for (const pref of biome.preferredArenas) {
-    scores.set(pref, (scores.get(pref) ?? 0) + 3);
-  }
+  const bonusPool: readonly ArenaSilhouette[] = isBossRoom
+    ? ['colosseum_ring', 'hourglass_causeway', 'grand_courtyard', 'crossroads_plaza']
+    : archetypes.flatMap((arch) => ARCHETYPE_ARENA_PREFS[arch] ?? []);
+  const bonusAmt = isBossRoom ? 4 : 2;
+  for (const s of bonusPool) scores.set(s, (scores.get(s) ?? 0) + bonusAmt);
 
-  if (isBossRoom) {
-    for (const s of ['colosseum_ring', 'hourglass_causeway', 'grand_courtyard', 'crossroads_plaza'] as const) {
-      scores.set(s, (scores.get(s) ?? 0) + 4);
-    }
-  } else {
-    for (const arch of archetypes) {
-      if (arch === 'sniper' || arch === 'hexer') {
-        for (const s of ['split_canyon', 'grand_courtyard', 'hourglass_causeway'] as const) {
-          scores.set(s, (scores.get(s) ?? 0) + 2);
-        }
-      } else if (arch === 'assassin' || arch === 'skirmisher') {
-        for (const s of ['pillar_catacombs', 'l_wing_ruins', 'staggered_terraces'] as const) {
-          scores.set(s, (scores.get(s) ?? 0) + 2);
-        }
-      } else if (arch === 'locker' || arch === 'bruiser') {
-        for (const s of ['hourglass_causeway', 'split_canyon', 'colosseum_ring'] as const) {
-          scores.set(s, (scores.get(s) ?? 0) + 2);
-        }
-      } else if (arch === 'summoner') {
-        for (const s of ['crossroads_plaza', 'grand_courtyard', 'islet_archipelago'] as const) {
-          scores.set(s, (scores.get(s) ?? 0) + 2);
-        }
-      }
-    }
-  }
-
-  // Filter out silhouettes already used this expedition (fallback to all if exhausted)
   const fresh = Array.from(scores.entries()).filter(([sil]) => !excluded.has(sil));
   const pool = fresh.length > 0 ? fresh : Array.from(scores.entries());
   const ranked = pool.sort((a, b) => b[1] - a[1]);
   const top = ranked.slice(0, Math.min(3, ranked.length));
   return top[Math.floor(rng() * top.length)][0];
+}
+
+function clearSpawnsToFloor(tiles: TileType[][], points: GridPos[]): void {
+  for (const p of points) {
+    if (tiles[p.y]?.[p.x]) tiles[p.y][p.x] = 'floor';
+  }
 }
 
 export function generateTacticalArena(
@@ -428,43 +405,32 @@ export function generateTacticalArena(
   const sil = resolveSilhouette(archetype);
   const { width, height } = SILHOUETTE_DIMS[sil];
   const { prepTiles, enemySpots } = defaultSpawns(sil, width, height, isBossRoom);
-  const reserved = new Set([...prepTiles, ...enemySpots].map(posKey));
+  const spawnPts = [...prepTiles, ...enemySpots];
+  const reserved = new Set(spawnPts.map(posKey));
   const biome = BIOMES[dungeonId];
   const hazardTile: TileType =
     biome.hazardKind === 'chill' ? 'water' : biome.hazardKind === 'fissure' ? 'void' : 'hazard';
+  const wallCount = sil === 'pillar_catacombs' ? 0 : isBossRoom ? 4 : sil === 'grand_courtyard' ? 7 : 5;
+  const hazardCount = isBossRoom ? 6 : 9;
+  const bossAnchor = isBossRoom ? enemySpots[0] : undefined;
 
   let tiles = emptyGrid(width, height);
   for (let attempt = 0; attempt < 15; attempt++) {
     tiles = emptyGrid(width, height);
     applySilhouetteMask(tiles, sil);
-
-    // Ensure spawn tiles are clean floor
-    for (const p of [...prepTiles, ...enemySpots]) {
-      if (tiles[p.y]?.[p.x]) tiles[p.y][p.x] = 'floor';
-    }
-
-    const wallCount =
-      sil === 'pillar_catacombs' ? 0 : isBossRoom ? 4 : sil === 'grand_courtyard' ? 7 : 5;
-    const hazardCount = isBossRoom ? 6 : 9;
-    placeRandomFloor(tiles, 'wall', wallCount, reserved, isBossRoom ? enemySpots[0] : undefined);
-    placeRandomFloor(tiles, hazardTile, hazardCount, reserved, isBossRoom ? enemySpots[0] : undefined);
+    clearSpawnsToFloor(tiles, spawnPts);
+    placeRandomFloor(tiles, 'wall', wallCount, reserved, bossAnchor);
+    placeRandomFloor(tiles, hazardTile, hazardCount, reserved, bossAnchor);
     if (biome.hazardKind === 'acid' || biome.hazardKind === 'briar') {
       placeRandomFloor(tiles, 'mud', isBossRoom ? 4 : 6, reserved);
     }
-
-    for (const p of [...prepTiles, ...enemySpots]) {
-      if (tiles[p.y]?.[p.x]) tiles[p.y][p.x] = 'floor';
-    }
-
+    clearSpawnsToFloor(tiles, spawnPts);
     if (isConnected(tiles, prepTiles, enemySpots)) {
       return { width, height, tiles, prepTiles, enemySpots, archetype: sil };
     }
   }
 
-  // Fallback: carve guaranteed corridors so no arena can ever soft-lock
-  for (const p of [...prepTiles, ...enemySpots]) {
-    if (tiles[p.y]?.[p.x]) tiles[p.y][p.x] = 'floor';
-  }
+  clearSpawnsToFloor(tiles, spawnPts);
   const anchor = prepTiles[0];
   for (const target of [...prepTiles.slice(1), ...enemySpots]) {
     carveLine(tiles, anchor, target);

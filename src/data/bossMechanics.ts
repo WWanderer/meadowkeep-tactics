@@ -163,9 +163,84 @@ export interface BossMechanicDetails {
   reward: string;
 }
 
+function getBossMechanicBody(
+  m: NonNullable<CombatUnit['bossMechanic']>,
+): Pick<BossMechanicDetails, 'steps' | 'progress'> | null {
+  switch (m.id) {
+    case 'glyph_conduit':
+      return {
+        steps: [
+          'Lure, push, or pull the boss onto the glowing Conduit tile.',
+          'The tile repositions each time the shield resets.',
+        ],
+      };
+    case 'sacrificial_link':
+      return {
+        steps: [
+          'Defeat the Link Minion while it is within 2 tiles of the boss.',
+          'Killing it too far away spawns a replacement minion.',
+        ],
+      };
+    case 'elemental_resonance': {
+      const hitList = m.elementsHitThisRound ?? [];
+      const suffix = hitList.length > 0 ? ` (${hitList.join(', ')})` : '';
+      return {
+        steps: [
+          'Hit the boss with 2 different elements in the same round.',
+          'Poison / non-elemental hits do not count.',
+        ],
+        progress: `Elements hit this round: ${hitList.length}/2${suffix}`,
+      };
+    }
+    case 'range_ward':
+      return {
+        steps: [
+          m.rangeWardPhase === 'close'
+            ? 'Current phase: Close Ward — hit the boss from range 4 or greater.'
+            : 'Current phase: Far Ward — hit the boss from range 2 or less.',
+          'The required range flips each time the boss starts its turn.',
+        ],
+      };
+    case 'collision_crack':
+      return {
+        steps: [
+          'Push or pull the boss into a wall or unit for collision damage (instant break).',
+          'OR accumulate 2 cracks via displacement, traps, or moving the boss onto the yellow Unstable Rune tile.',
+        ],
+        progress: `Cracks: ${m.crackCount ?? 0}/2`,
+      };
+    case 'soul_totems':
+      return {
+        steps: [
+          'At 66% and 33% HP, the boss spawns Soul Totems and becomes invulnerable.',
+          'Destroy every Soul Totem to break the shield.',
+        ],
+      };
+    case 'crystalline_shell':
+      return {
+        steps: [
+          'At 66% and 33% HP, the boss wraps itself in a hit-count shell.',
+          'Land separate damage instances to shatter the shell (multi-hit spells count each hit).',
+        ],
+        progress: `Hits remaining: ${m.shellHitsLeft ?? 0}/${m.shellHitsMax ?? 6}`,
+      };
+    case 'blood_tether':
+      return {
+        steps: [
+          'At 66% and 33% HP, the boss spawns 2 tethered adds.',
+          'Defeat both tethered adds to break the shield.',
+        ],
+      };
+    default:
+      return null;
+  }
+}
+
 export function getBossMechanicDetails(unit: CombatUnit): BossMechanicDetails | null {
   const m = unit.bossMechanic;
   if (!m) return null;
+  const body = getBossMechanicBody(m);
+  if (!body) return null;
   const def = BOSS_MECHANICS[m.id];
   const invulnerable = m.invulnerable;
   const statusLabel = invulnerable
@@ -176,106 +251,5 @@ export function getBossMechanicDetails(unit: CombatUnit): BossMechanicDetails | 
   const reward = def.vulnerableTurns > 0
     ? `Breaks shield for ${def.vulnerableTurns} turn${def.vulnerableTurns > 1 ? 's' : ''}`
     : 'Removes invulnerability until next HP threshold (66% / 33%)';
-
-  switch (m.id) {
-    case 'glyph_conduit':
-      return {
-        name: def.name,
-        invulnerable,
-        statusLabel,
-        steps: [
-          'Lure, push, or pull the boss onto the glowing Conduit tile.',
-          'The tile repositions each time the shield resets.',
-        ],
-        reward,
-      };
-    case 'sacrificial_link':
-      return {
-        name: def.name,
-        invulnerable,
-        statusLabel,
-        steps: [
-          'Defeat the Link Minion while it is within 2 tiles of the boss.',
-          'Killing it too far away spawns a replacement minion.',
-        ],
-        reward,
-      };
-    case 'elemental_resonance': {
-      const hitList = m.elementsHitThisRound ?? [];
-      return {
-        name: def.name,
-        invulnerable,
-        statusLabel,
-        steps: [
-          'Hit the boss with 2 different elements in the same round.',
-          'Poison / non-elemental hits do not count.',
-        ],
-        progress: `Elements hit this round: ${hitList.length}/2${hitList.length > 0 ? ` (${hitList.join(', ')})` : ''}`,
-        reward,
-      };
-    }
-    case 'range_ward': {
-      const isClose = m.rangeWardPhase === 'close';
-      return {
-        name: def.name,
-        invulnerable,
-        statusLabel,
-        steps: [
-          isClose
-            ? 'Current phase: Close Ward — hit the boss from range 4 or greater.'
-            : 'Current phase: Far Ward — hit the boss from range 2 or less.',
-          'The required range flips each time the boss starts its turn.',
-        ],
-        reward,
-      };
-    }
-    case 'collision_crack':
-      return {
-        name: def.name,
-        invulnerable,
-        statusLabel,
-        steps: [
-          'Push or pull the boss into a wall or unit for collision damage (instant break).',
-          'OR accumulate 2 cracks via displacement, traps, or moving the boss onto the yellow Unstable Rune tile.',
-        ],
-        progress: `Cracks: ${m.crackCount ?? 0}/2`,
-        reward,
-      };
-    case 'soul_totems':
-      return {
-        name: def.name,
-        invulnerable,
-        statusLabel,
-        steps: [
-          'At 66% and 33% HP, the boss spawns Soul Totems and becomes invulnerable.',
-          'Destroy every Soul Totem to break the shield.',
-        ],
-        reward,
-      };
-    case 'crystalline_shell':
-      return {
-        name: def.name,
-        invulnerable,
-        statusLabel,
-        steps: [
-          'At 66% and 33% HP, the boss wraps itself in a hit-count shell.',
-          'Land separate damage instances to shatter the shell (multi-hit spells count each hit).',
-        ],
-        progress: `Hits remaining: ${m.shellHitsLeft ?? 0}/${m.shellHitsMax ?? 6}`,
-        reward,
-      };
-    case 'blood_tether':
-      return {
-        name: def.name,
-        invulnerable,
-        statusLabel,
-        steps: [
-          'At 66% and 33% HP, the boss spawns 2 tethered adds.',
-          'Defeat both tethered adds to break the shield.',
-        ],
-        reward,
-      };
-    default:
-      return null;
-  }
+  return { name: def.name, invulnerable, statusLabel, reward, ...body };
 }

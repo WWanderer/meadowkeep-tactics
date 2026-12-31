@@ -74,9 +74,8 @@ export class SoundEngine {
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
-      const AC =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const win: Window & typeof globalThis & { webkitAudioContext?: typeof AudioContext } = window;
+      const AC = win.AudioContext ?? win.webkitAudioContext;
       if (!AC) return null;
       this.ctx = new AC();
       this.sfxGain = this.ctx.createGain();

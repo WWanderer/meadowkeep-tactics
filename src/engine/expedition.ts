@@ -55,6 +55,49 @@ function pickMiddleKind(layer: number): MapNodeKind {
   return 'campfire';
 }
 
+function addEdgeIfMissing(node: ExpeditionNode, targetId: string, hasIncoming: Set<string>): void {
+  if (!node.nextIds.includes(targetId)) {
+    node.nextIds.push(targetId);
+  }
+  hasIncoming.add(targetId);
+}
+
+function connectExpeditionLayers(cur: ExpeditionNode[], next: ExpeditionNode[]): void {
+  const hasIncoming = new Set<string>();
+  for (let i = 0; i < cur.length; i++) {
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let j = 0; j < next.length; j++) {
+      const d = Math.abs(cur[i].xPct - next[j].xPct);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = j;
+      }
+    }
+    addEdgeIfMissing(cur[i], next[bestIdx].id, hasIncoming);
+    const canBranchRight = next.length > 1 && bestIdx + 1 < next.length && i < cur.length - 1;
+    const canBranchLeft = !canBranchRight && next.length > 1 && bestIdx - 1 >= 0 && i > 0;
+    if (canBranchRight && Math.random() < 0.55) {
+      addEdgeIfMissing(cur[i], next[bestIdx + 1].id, hasIncoming);
+    } else if (canBranchLeft && Math.random() < 0.55) {
+      addEdgeIfMissing(cur[i], next[bestIdx - 1].id, hasIncoming);
+    }
+  }
+  for (const target of next) {
+    if (hasIncoming.has(target.id)) continue;
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < cur.length; i++) {
+      const d = Math.abs(cur[i].xPct - target.xPct);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    addEdgeIfMissing(cur[bestIdx], target.id, hasIncoming);
+  }
+}
+
 export function generateExpeditionMap(
   dungeonId: DungeonId = 'wooling_hollow',
   difficulty: DifficultyId = 'normal',
@@ -122,61 +165,7 @@ export function generateExpeditionMap(
 
   // Connect adjacent layers without crossings, guaranteeing full reachability
   for (let layer = 0; layer < TOTAL_EXPEDITION_LAYERS - 1; layer++) {
-    const cur = byLayer[layer];
-    const next = byLayer[layer + 1];
-    const hasIncoming = new Set<string>();
-
-    // First assign each node to its closest target by normalized xPct (monotonic -> no crossings)
-    for (let i = 0; i < cur.length; i++) {
-      let bestIdx = 0;
-      let bestDist = Infinity;
-      for (let j = 0; j < next.length; j++) {
-        const d = Math.abs(cur[i].xPct - next[j].xPct);
-        if (d < bestDist) {
-          bestDist = d;
-          bestIdx = j;
-        }
-      }
-      cur[i].nextIds.push(next[bestIdx].id);
-      hasIncoming.add(next[bestIdx].id);
-
-      // Optionally connect to an adjacent neighbor if it stays non-crossing
-      if (next.length > 1 && bestIdx + 1 < next.length && i < cur.length - 1) {
-        if (Math.random() < 0.55) {
-          const nid = next[bestIdx + 1].id;
-          if (!cur[i].nextIds.includes(nid)) {
-            cur[i].nextIds.push(nid);
-            hasIncoming.add(nid);
-          }
-        }
-      } else if (next.length > 1 && bestIdx - 1 >= 0 && i > 0) {
-        if (Math.random() < 0.55) {
-          const nid = next[bestIdx - 1].id;
-          if (!cur[i].nextIds.includes(nid)) {
-            cur[i].nextIds.push(nid);
-            hasIncoming.add(nid);
-          }
-        }
-      }
-    }
-
-    // Ensure every node in next layer has at least 1 incoming edge from nearest node in cur
-    for (let j = 0; j < next.length; j++) {
-      if (hasIncoming.has(next[j].id)) continue;
-      let bestIdx = 0;
-      let bestDist = Infinity;
-      for (let i = 0; i < cur.length; i++) {
-        const d = Math.abs(cur[i].xPct - next[j].xPct);
-        if (d < bestDist) {
-          bestDist = d;
-          bestIdx = i;
-        }
-      }
-      if (!cur[bestIdx].nextIds.includes(next[j].id)) {
-        cur[bestIdx].nextIds.push(next[j].id);
-      }
-      hasIncoming.add(next[j].id);
-    }
+    connectExpeditionLayers(byLayer[layer], byLayer[layer + 1]);
   }
 
   return {

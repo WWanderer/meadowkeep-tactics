@@ -86,11 +86,10 @@ const BIOME_ROOM_NAMES: Record<DungeonId, { skirmish: string[]; elite: string[];
   },
 };
 
-export const DUNGEONS: Record<DungeonId, DungeonDef> = Object.fromEntries(
-  BIOME_ORDER.map((id) => {
-    const biome = BIOMES[id];
-    const names = BIOME_ROOM_NAMES[id];
-    const def: DungeonDef = {
+function buildDungeonDef(id: DungeonId): DungeonDef {
+  const biome = BIOMES[id];
+  const names = BIOME_ROOM_NAMES[id];
+    return {
       id,
       name: biome.name,
       subtitle: biome.subtitle,
@@ -108,6 +107,14 @@ export const DUNGEONS: Record<DungeonId, DungeonDef> = Object.fromEntries(
         [BIOME_BOSS_KIND[id], 'goblin', 'shaman'],
       ],
     };
-    return [id, def];
-  }),
-) as Record<DungeonId, DungeonDef>;
+}
+
+export const DUNGEONS: Record<DungeonId, DungeonDef> = {
+  wooling_hollow: buildDungeonDef('wooling_hollow'),
+  bramble_bog: buildDungeonDef('bramble_bog'),
+  ashen_foundry: buildDungeonDef('ashen_foundry'),
+  sunken_ossuary: buildDungeonDef('sunken_ossuary'),
+  obsidian_spire: buildDungeonDef('obsidian_spire'),
+  moonlit_thicket: buildDungeonDef('moonlit_thicket'),
+  blighted_sanctum: buildDungeonDef('blighted_sanctum'),
+};

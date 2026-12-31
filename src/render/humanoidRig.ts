@@ -3,7 +3,7 @@ import { Container, Graphics, Sprite } from 'pixi.js';
 import { facingToView } from '../engine/iso.ts';
 import type { IsoView } from '../types.ts';
 import { evaluateRigPose } from './rigAnimations.ts';
-import type { BoneTransform, RigPartId, RigSkin } from './rigTypes.ts';
+import type { BoneTransform, RigPartId, RigPose, RigSkin } from './rigTypes.ts';
 import type { UnitAnimState } from './sprites.ts';
 
 interface BoneRest {
@@ -59,6 +59,68 @@ function applyBone(node: Container, rest: BoneRest, tf?: BoneTransform): void {
   node.scale.set(tf?.scaleX ?? 1, tf?.scaleY ?? 1);
 }
 
+const RIG_PART_IDS: readonly RigPartId[] = [
+  'pelvis',
+  'torso',
+  'head',
+  'hairBack',
+  'hairFront',
+  'thighFront',
+  'shinFront',
+  'thighBack',
+  'shinBack',
+  'upperArmFront',
+  'forearmFront',
+  'upperArmBack',
+  'forearmBack',
+];
+
+function makeBoneContainer(): Container {
+  const c = new Container();
+  c.sortableChildren = true;
+  return c;
+}
+
+function createBoneRecord(): Record<RigPartId, Container> {
+  return {
+    pelvis: makeBoneContainer(),
+    torso: makeBoneContainer(),
+    head: makeBoneContainer(),
+    hairBack: makeBoneContainer(),
+    hairFront: makeBoneContainer(),
+    thighFront: makeBoneContainer(),
+    shinFront: makeBoneContainer(),
+    thighBack: makeBoneContainer(),
+    shinBack: makeBoneContainer(),
+    upperArmFront: makeBoneContainer(),
+    forearmFront: makeBoneContainer(),
+    upperArmBack: makeBoneContainer(),
+    forearmBack: makeBoneContainer(),
+  };
+}
+
+function createSpriteRecord(): Record<RigPartId, Sprite> {
+  return {
+    pelvis: new Sprite(),
+    torso: new Sprite(),
+    head: new Sprite(),
+    hairBack: new Sprite(),
+    hairFront: new Sprite(),
+    thighFront: new Sprite(),
+    shinFront: new Sprite(),
+    thighBack: new Sprite(),
+    shinBack: new Sprite(),
+    upperArmFront: new Sprite(),
+    forearmFront: new Sprite(),
+    upperArmBack: new Sprite(),
+    forearmBack: new Sprite(),
+  };
+}
+
+function getPart<T>(record: Record<RigPartId, T>, key: RigPartId): T {
+  return record[key];
+}
+
 export class HumanoidRig extends Container {
   private skin: RigSkin;
   private phaseOffset: number;
@@ -88,31 +150,11 @@ export class HumanoidRig extends Container {
     this.addChild(this.root);
 
     // Create bone containers and part sprites
-    const partIds: RigPartId[] = [
-      'pelvis',
-      'torso',
-      'head',
-      'hairBack',
-      'hairFront',
-      'thighFront',
-      'shinFront',
-      'thighBack',
-      'shinBack',
-      'upperArmFront',
-      'forearmFront',
-      'upperArmBack',
-      'forearmBack',
-    ];
-    this.bones = {} as Record<RigPartId, Container>;
-    this.sprites = {} as Record<RigPartId, Sprite>;
+    this.bones = createBoneRecord();
+    this.sprites = createSpriteRecord();
 
-    for (const id of partIds) {
-      const c = new Container();
-      c.sortableChildren = true;
-      const sp = new Sprite();
-      c.addChild(sp);
-      this.bones[id] = c;
-      this.sprites[id] = sp;
+    for (const id of RIG_PART_IDS) {
+      this.bones[id].addChild(this.sprites[id]);
     }
 
     // Build hierarchy
@@ -166,9 +208,9 @@ export class HumanoidRig extends Container {
     this.currentView = view;
     const assets = this.skin[view];
 
-    for (const key of Object.keys(assets) as RigPartId[]) {
+    for (const key of RIG_PART_IDS) {
       const asset = assets[key];
-      const sp = this.sprites[key];
+      const sp = getPart(this.sprites, key);
       sp.texture = asset.texture;
       sp.anchor.set(asset.anchorX, asset.anchorY);
       sp.scale.set(asset.scale ?? 1);
@@ -210,35 +252,59 @@ export class HumanoidRig extends Container {
     }
   }
 
-  public update(anim: UnitAnimState, time: number, flashing: boolean): void {
-    const { view, mirrorX } = facingToView(anim.facing);
-    this.applyView(view);
-
-    const { pose, animName, hitBurstProgress, weaponAlpha } = evaluateRigPose(
-      anim,
-      time,
-      this.phaseOffset,
-      this.skin.id,
-    );
-
-    if (weaponAlpha > 0.01 && this.skin.attackWeaponTex) {
-      this.attackWeapon.visible = true;
-      this.attackWeapon.alpha = weaponAlpha;
-      this.attackWeapon.anchor.set(0.5, animName === 'idle' ? 0.62 : 0.7);
-      this.attackWeapon.position.set(pose.weapon?.x ?? 0, pose.weapon?.y ?? 0);
-      this.attackWeapon.rotation = pose.weapon?.rot ?? 0;
-    } else {
+  private updateWeapon(pose: ReturnType<typeof evaluateRigPose>['pose'], animName: string, weaponAlpha: number): void {
+    if (weaponAlpha <= 0.01 || !this.skin.attackWeaponTex) {
       this.attackWeapon.visible = false;
+      return;
     }
+    this.attackWeapon.visible = true;
+    this.attackWeapon.alpha = weaponAlpha;
+    this.attackWeapon.anchor.set(0.5, animName === 'idle' ? 0.62 : 0.7);
+    this.attackWeapon.position.set(pose.weapon?.x ?? 0, pose.weapon?.y ?? 0);
+    this.attackWeapon.rotation = pose.weapon?.rot ?? 0;
+  }
 
-    this.root.scale.x = mirrorX;
-    this.root.position.set(
-      (pose.root?.x ?? 0) * mirrorX,
-      pose.root?.y ?? 0,
-    );
+  private updateTwoHandedGrip(
+    rest: typeof REST_FRONT,
+    view: IsoView,
+    active: boolean,
+  ): void {
+    if (!active) {
+      if (view === 'front') this.bones.upperArmBack.zIndex = 2;
+      return;
+    }
+    const l1 = 11;
+    const l2 = 15;
+    const a1 = this.bones.upperArmFront.rotation;
+    const a2 = a1 + this.bones.forearmFront.rotation;
+    const fistX = rest.upperArmFront.x - Math.sin(a1) * l1 - Math.sin(a2) * l2;
+    const fistY = rest.upperArmFront.y + Math.cos(a1) * l1 + Math.cos(a2) * l2;
+    const axeAngle = a2 + this.attackWeapon.rotation;
+    const gripX = fistX + Math.sin(axeAngle) * 15;
+    const gripY = fistY - Math.cos(axeAngle) * 15;
+    const ik = solveTwoBoneIK(gripX - rest.upperArmBack.x, gripY - rest.upperArmBack.y, l1, l2, -1);
+    this.bones.upperArmBack.rotation = ik.upperRot;
+    this.bones.forearmBack.rotation = ik.lowerRot;
+    if (view === 'front') this.bones.upperArmBack.zIndex = 4;
+  }
 
-    const rest = view === 'front' ? REST_FRONT : REST_BACK;
-    for (const id of Object.keys(rest) as RigPartId[]) {
+  private updateHitBurst(hitBurstProgress: number, mirrorX: number): void {
+    if (hitBurstProgress <= 0 || !this.skin.hitBurstTex) {
+      this.hitBurst.visible = false;
+      return;
+    }
+    this.hitBurst.visible = true;
+    const pop = hitBurstProgress < 0.25
+      ? 0.5 + (hitBurstProgress / 0.25) * 0.6
+      : 1.1 - Math.min(0.15, (hitBurstProgress - 0.25) * 0.2);
+    const fade = hitBurstProgress > 0.65 ? 1 - (hitBurstProgress - 0.65) / 0.35 : 1;
+    this.hitBurst.position.set(mirrorX * 14, -76);
+    this.hitBurst.scale.set(pop * 0.42);
+    this.hitBurst.alpha = Math.max(0, fade);
+  }
+
+  private applyPoseBones(pose: RigPose, rest: Record<RigPartId, BoneRest>): void {
+    for (const id of RIG_PART_IDS) {
       if (id === 'hairBack') {
         const tf = pose.hairBack;
         const headTf = pose.head;
@@ -253,44 +319,27 @@ export class HumanoidRig extends Container {
         applyBone(this.bones[id], rest[id], pose[id]);
       }
     }
+  }
 
-    // Two-handed axe grip: lock back hand onto the haft just above the front fist via 2-bone IK
+  public update(anim: UnitAnimState, time: number, flashing: boolean): void {
+    const { view, mirrorX } = facingToView(anim.facing);
+    this.applyView(view);
+    const { pose, animName, hitBurstProgress, weaponAlpha } = evaluateRigPose(
+      anim, time, this.phaseOffset, this.skin.id,
+    );
+    this.updateWeapon(pose, animName, weaponAlpha);
+    this.root.scale.x = mirrorX;
+    this.root.position.set((pose.root?.x ?? 0) * mirrorX, pose.root?.y ?? 0);
+
+    const rest = view === 'front' ? REST_FRONT : REST_BACK;
+    this.applyPoseBones(pose, rest);
+
     const twoHanded = animName === 'attack' && weaponAlpha > 0.01 && Boolean(this.skin.attackWeaponTex);
-    if (twoHanded) {
-      const l1 = 11;
-      const l2 = 15;
-      const a1 = this.bones.upperArmFront.rotation;
-      const a2 = a1 + this.bones.forearmFront.rotation;
-      const fistX = rest.upperArmFront.x - Math.sin(a1) * l1 - Math.sin(a2) * l2;
-      const fistY = rest.upperArmFront.y + Math.cos(a1) * l1 + Math.cos(a2) * l2;
-      const axeAngle = a2 + this.attackWeapon.rotation;
-      const gripX = fistX + Math.sin(axeAngle) * 15;
-      const gripY = fistY - Math.cos(axeAngle) * 15;
-      const ik = solveTwoBoneIK(gripX - rest.upperArmBack.x, gripY - rest.upperArmBack.y, l1, l2, -1);
-      this.bones.upperArmBack.rotation = ik.upperRot;
-      this.bones.forearmBack.rotation = ik.lowerRot;
-      if (view === 'front') this.bones.upperArmBack.zIndex = 4;
-    } else if (view === 'front') {
-      this.bones.upperArmBack.zIndex = 2;
-    }
+    this.updateTwoHandedGrip(rest, view, twoHanded);
 
-    // Brief bright flash on hit recoil
     const hitFlash = flashing || (hitBurstProgress > 0 && hitBurstProgress < 0.28);
-    this.sprites.torso.tint = hitFlash ? 0xffffff : 0xffffff;
+    this.sprites.torso.tint = 0xffffff;
     this.sprites.torso.alpha = hitFlash ? 0.65 : 1;
-
-    // Comic red starburst "!" pop-in and fade
-    if (hitBurstProgress > 0 && this.skin.hitBurstTex) {
-      this.hitBurst.visible = true;
-      const pop = hitBurstProgress < 0.25
-        ? 0.5 + (hitBurstProgress / 0.25) * 0.6
-        : 1.1 - Math.min(0.15, (hitBurstProgress - 0.25) * 0.2);
-      const fade = hitBurstProgress > 0.65 ? 1 - (hitBurstProgress - 0.65) / 0.35 : 1;
-      this.hitBurst.position.set(mirrorX * 14, -76);
-      this.hitBurst.scale.set(pop * 0.42);
-      this.hitBurst.alpha = Math.max(0, fade);
-    } else {
-      this.hitBurst.visible = false;
-    }
+    this.updateHitBurst(hitBurstProgress, mirrorX);
   }
 }

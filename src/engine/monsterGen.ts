@@ -106,74 +106,40 @@ export interface ProceduralMonsterOptions {
   rng?: () => number;
 }
 
-export function generateProceduralMonster(opts: ProceduralMonsterOptions): CombatUnit {
-  const rng = opts.rng ?? Math.random;
-  const biome = BIOMES[opts.biomeId];
-  const arch = MONSTER_ARCHETYPES[opts.archetypeId];
-  const diff = DIFFICULTIES[opts.difficulty];
-  const partyLevel = Math.max(1, Math.round(opts.partyLevel));
-  const isBoss = Boolean(opts.isBoss);
-  const isElite = Boolean(opts.isElite && !isBoss);
-  const isEliteOrBoss = isBoss || isElite;
-
-  const element: ElementId = biome.dominantElements[rng() < 0.55 ? 0 : 1];
-  const eliteModifiers = isElite ? rollEliteModifiers(opts.difficulty, partyLevel, rng) : [];
-
-  // Exact Section 2 scaling formulas
-  const lvlScaleHp = 1 + (partyLevel - 1) * 0.14;
-  const lvlScalePow = 1 + (partyLevel - 1) * 0.08;
-  const lvlScaleRes = Math.min(25, Math.floor((partyLevel - 1) * 1.5));
-  const eliteHpMult = isBoss ? 3.2 : isElite ? 1.45 : 1;
-  const elitePowMult = isBoss ? 1.25 : isElite ? 1.15 : 1;
-
-  const maxHp = Math.round(arch.baseHp * lvlScaleHp * diff.hpMult * eliteHpMult);
-  const elemPct = Math.round(
-    (arch.baseElemPct * lvlScalePow + (partyLevel - 1) * 8) * diff.powerMult * elitePowMult,
-  );
-
+function computeMonsterElements(
+  biome: (typeof BIOMES)[DungeonId],
+  element: ElementId,
+  elemPct: number,
+  eliteModifiers: ReturnType<typeof rollEliteModifiers>,
+  lvlScaleRes: number,
+  isBoss: boolean,
+): { elem: ElementStats; res: ElementStats } {
   const elem: ElementStats = zeroElementStats();
   const res: ElementStats = zeroElementStats();
   const hasJuggernaut = eliteModifiers.includes('juggernaut');
   const hasPrismatic = eliteModifiers.includes('elemental_ward');
+  const baseRes = isBoss ? 5 : 0;
 
   for (const el of ELEMENT_ORDER) {
     elem[el] = elemPct;
-    let biomeResMod = 0;
-    if (biome.dominantElements.includes(el)) biomeResMod += 20;
-    if (el === biome.weakElement) biomeResMod -= 20;
-    if (biome.biomeTraitId === 'tempered' && (el === 'fire' || el === 'earth')) {
-      biomeResMod += 15;
-    }
-    if (hasJuggernaut) biomeResMod += 15;
-    if (hasPrismatic) {
-      if (el === element) biomeResMod += 35;
-      else if (el === biome.weakElement) biomeResMod -= 20;
-    }
-    const baseRes = isBoss ? 5 : 0;
-    res[el] = clamp(baseRes + biomeResMod + lvlScaleRes, -35, 60);
+    let mod = 0;
+    if (biome.dominantElements.includes(el)) mod += 20;
+    if (el === biome.weakElement) mod -= 20;
+    if (biome.biomeTraitId === 'tempered' && (el === 'fire' || el === 'earth')) mod += 15;
+    if (hasJuggernaut) mod += 15;
+    if (hasPrismatic) mod += el === element ? 35 : el === biome.weakElement ? -20 : 0;
+    res[el] = clamp(baseRes + mod + lvlScaleRes, -35, 60);
   }
+  return { elem, res };
+}
 
-  let ap = arch.baseAp + (isEliteOrBoss ? diff.eliteBossBonusAp : 0) + (partyLevel >= 12 ? 1 : 0);
-  let mp = arch.baseMp + (partyLevel >= 10 && arch.mobile ? 1 : 0);
-  let initiative = arch.baseInitiative + (opts.index % 3) * 2;
-  if (isBoss) {
-    ap += 1;
-    initiative += 18;
-  }
-  if (eliteModifiers.includes('hasted')) {
-    ap += 1;
-    mp += 1;
-    initiative += 20;
-  }
-
-  const xpReward = Math.round(
-    arch.baseXp * (1 + (partyLevel - 1) * 0.18) * diff.rewardMult * (isBoss ? 4 : isElite ? 1.6 : 1),
-  );
-  const goldReward = Math.round(
-    arch.baseGold * (1 + (partyLevel - 1) * 0.15) * diff.rewardMult * (isBoss ? 4.5 : isElite ? 1.6 : 1),
-  );
-
-  // Modular spell kit + biome element reskinning
+function buildMonsterSpellKit(
+  opts: ProceduralMonsterOptions,
+  arch: (typeof MONSTER_ARCHETYPES)[MonsterArchetypeId],
+  element: ElementId,
+  isBoss: boolean,
+  rng: () => number,
+): { spellIds: string[]; customSpells: Record<string, Spell> } {
   const pool = [...arch.modularSpellPool];
   const rolledIds: string[] = [arch.signatureSpellId];
   const extraCount = isBoss ? 2 : 1 + (rng() < 0.5 ? 1 : 0);
@@ -181,7 +147,6 @@ export function generateProceduralMonster(opts: ProceduralMonsterOptions): Comba
     const idx = Math.floor(rng() * pool.length);
     rolledIds.push(pool.splice(idx, 1)[0]);
   }
-
   const customSpells: Record<string, Spell> = {};
   const spellIds: string[] = [];
   if (isBoss && opts.biomeId === 'wooling_hollow') {
@@ -197,28 +162,105 @@ export function generateProceduralMonster(opts: ProceduralMonsterOptions): Comba
       spellIds.push(sid);
     }
   }
+  return { spellIds, customSpells };
+}
 
+function computeMonsterApMpInit(
+  arch: (typeof MONSTER_ARCHETYPES)[MonsterArchetypeId],
+  diff: (typeof DIFFICULTIES)[DifficultyId],
+  partyLevel: number,
+  index: number,
+  isBoss: boolean,
+  isElite: boolean,
+  hasHasted: boolean,
+): { ap: number; mp: number; initiative: number } {
+  const ap =
+    arch.baseAp +
+    (isBoss || isElite ? diff.eliteBossBonusAp : 0) +
+    (partyLevel >= 12 ? 1 : 0) +
+    (isBoss ? 1 : 0) +
+    (hasHasted ? 1 : 0);
+  const mp = arch.baseMp + (partyLevel >= 10 && arch.mobile ? 1 : 0) + (hasHasted ? 1 : 0);
+  const initiative =
+    arch.baseInitiative + (index % 3) * 2 + (isBoss ? 18 : 0) + (hasHasted ? 20 : 0);
+  return { ap, mp, initiative };
+}
+
+function formatMonsterName(
+  biome: (typeof BIOMES)[DungeonId],
+  archetypeId: MonsterArchetypeId,
+  isBoss: boolean,
+  isElite: boolean,
+  rng: () => number,
+): string {
+  if (isBoss) return biome.bossNames[Math.floor(rng() * biome.bossNames.length)];
   const prefix = biome.namePrefixes[Math.floor(rng() * biome.namePrefixes.length)];
-  const roots = biome.nameRoots[opts.archetypeId];
+  const roots = biome.nameRoots[archetypeId];
   const root = roots[Math.floor(rng() * roots.length)];
-  const bossName = biome.bossNames[Math.floor(rng() * biome.bossNames.length)];
-  const name = isBoss ? bossName : isElite ? `Elite ${prefix} ${root}` : `${prefix} ${root}`;
-  const enemyKind = opts.forcedEnemyKind ?? archetypeToEnemyKind(opts.biomeId, opts.archetypeId, isBoss);
+  return isElite ? `Elite ${prefix} ${root}` : `${prefix} ${root}`;
+}
 
-  const bossMechanic =
-    isBoss && (opts.forcedBossMechanic || shouldActivateBossMechanic(opts.difficulty, partyLevel))
-      ? createBossMechanicState(
-          opts.forcedBossMechanic ?? rollBossMechanic(opts.biomeId, rng),
-          opts.difficulty,
-        )
-      : undefined;
+function computeMonsterScalars(
+  partyLevel: number,
+  isBoss: boolean,
+  isElite: boolean,
+) {
+  const lvlScaleHp = 1 + (partyLevel - 1) * 0.14;
+  const lvlScalePow = 1 + (partyLevel - 1) * 0.08;
+  const lvlScaleRes = Math.min(25, Math.floor((partyLevel - 1) * 1.5));
+  const roleHpMult = isBoss ? 3.2 : isElite ? 1.45 : 1;
+  const rolePowMult = isBoss ? 1.25 : isElite ? 1.15 : 1;
+  const roleRewardMult = isBoss ? 4 : isElite ? 1.6 : 1;
+  const roleGoldMult = isBoss ? 4.5 : isElite ? 1.6 : 1;
+  return { lvlScaleHp, lvlScalePow, lvlScaleRes, roleHpMult, rolePowMult, roleRewardMult, roleGoldMult };
+}
 
+function computeMonsterTacticalStats(
+  arch: (typeof MONSTER_ARCHETYPES)[MonsterArchetypeId],
+  partyLevel: number,
+  isBoss: boolean,
+  isElite: boolean,
+  lvlScaleHp: number,
+) {
   const guileGrowth = arch.guileTier === 'specialist' ? 2.5 : arch.guileTier === 'boss' ? 1.2 : 0.5;
-  const guile = Math.round(
-    (isBoss ? 14 : arch.baseGuile) + (partyLevel - 1) * guileGrowth,
-  );
+  const guile = Math.round((isBoss ? 14 : arch.baseGuile) + (partyLevel - 1) * guileGrowth);
   const tackle = Math.round((isBoss ? 22 : (arch.baseTackle ?? 8)) + (partyLevel - 1) * (arch.heavyLocker || isBoss ? 1.2 : 0.6));
   const flee = Math.round((isBoss ? 12 : (arch.baseFlee ?? 8)) + (partyLevel - 1) * (arch.mobile ? 1.2 : 0.6));
+  const shield = isBoss ? Math.round(25 * lvlScaleHp) : isElite ? Math.round(15 * lvlScaleHp) : 0;
+  return { guile, tackle, flee, shield };
+}
+
+export function generateProceduralMonster(opts: ProceduralMonsterOptions): CombatUnit {
+  const rng = opts.rng ?? Math.random;
+  const biome = BIOMES[opts.biomeId];
+  const arch = MONSTER_ARCHETYPES[opts.archetypeId];
+  const diff = DIFFICULTIES[opts.difficulty];
+  const partyLevel = Math.max(1, Math.round(opts.partyLevel));
+  const isBoss = Boolean(opts.isBoss);
+  const isElite = Boolean(opts.isElite && !isBoss);
+
+  const element: ElementId = biome.dominantElements[rng() < 0.55 ? 0 : 1];
+  const eliteModifiers = isElite ? rollEliteModifiers(opts.difficulty, partyLevel, rng) : [];
+  const sc = computeMonsterScalars(partyLevel, isBoss, isElite);
+
+  const maxHp = Math.round(arch.baseHp * sc.lvlScaleHp * diff.hpMult * sc.roleHpMult);
+  const elemPct = Math.round(
+    (arch.baseElemPct * sc.lvlScalePow + (partyLevel - 1) * 8) * diff.powerMult * sc.rolePowMult,
+  );
+  const { elem, res } = computeMonsterElements(biome, element, elemPct, eliteModifiers, sc.lvlScaleRes, isBoss);
+  const { ap, mp, initiative } = computeMonsterApMpInit(
+    arch, diff, partyLevel, opts.index, isBoss, isElite, eliteModifiers.includes('hasted'),
+  );
+  const xpReward = Math.round(arch.baseXp * (1 + (partyLevel - 1) * 0.18) * diff.rewardMult * sc.roleRewardMult);
+  const goldReward = Math.round(arch.baseGold * (1 + (partyLevel - 1) * 0.15) * diff.rewardMult * sc.roleGoldMult);
+  const { spellIds, customSpells } = buildMonsterSpellKit(opts, arch, element, isBoss, rng);
+  const name = formatMonsterName(biome, opts.archetypeId, isBoss, isElite, rng);
+  const enemyKind = opts.forcedEnemyKind ?? archetypeToEnemyKind(opts.biomeId, opts.archetypeId, isBoss);
+  const wantsMechanic = isBoss && Boolean(opts.forcedBossMechanic || shouldActivateBossMechanic(opts.difficulty, partyLevel));
+  const bossMechanic = wantsMechanic
+    ? createBossMechanicState(opts.forcedBossMechanic ?? rollBossMechanic(opts.biomeId, rng), opts.difficulty)
+    : undefined;
+  const { guile, tackle, flee, shield } = computeMonsterTacticalStats(arch, partyLevel, isBoss, isElite, sc.lvlScaleHp);
 
   return {
     id: `enemy_${opts.archetypeId}_${opts.index}`,
@@ -242,7 +284,7 @@ export function generateProceduralMonster(opts: ProceduralMonsterOptions): Comba
     pos: { ...opts.pos },
     hp: maxHp,
     maxHp,
-    shield: isBoss ? Math.round(25 * lvlScaleHp) : isElite ? Math.round(15 * lvlScaleHp) : 0,
+    shield,
     ap,
     maxAp: ap,
     mp,

@@ -329,6 +329,34 @@ export function checkBossThresholdTriggers(
   }
 }
 
+function resetBossPuzzleMechanic(
+  state: CombatState,
+  boss: CombatUnit,
+  m: NonNullable<CombatUnit['bossMechanic']>,
+  events: CombatEvent[],
+): void {
+  m.invulnerable = true;
+  m.elementsHitThisRound = [];
+  m.crackCount = 0;
+  if (m.id === 'glyph_conduit') {
+    m.conduitPos = findEmptyWalkableTileNear(state, boss.pos, 2, 4) ?? undefined;
+  } else if (m.id === 'sacrificial_link') {
+    const hasMinion = state.units.some((u) => u.alive && u.bossAddKind === 'link_minion');
+    const p = !hasMinion ? findEmptyWalkableTileNear(state, boss.pos, 1, 3) : null;
+    if (p) spawnBossAdd(state, boss, 'link_minion', p, events);
+  } else if (m.id === 'collision_crack') {
+    m.unstableRunePos = findEmptyWalkableTileNear(state, boss.pos, 2, 4) ?? undefined;
+  } else if (m.id === 'range_ward') {
+    m.rangeWardPhase = m.rangeWardPhase === 'close' ? 'far' : 'close';
+  }
+  events.push({
+    type: 'boss_phase',
+    unitId: boss.id,
+    label: `🔒 ${BOSS_MECHANICS[m.id].name} resets!`,
+    pos: { ...boss.pos },
+  });
+}
+
 export function onBossTurnStartMechanic(
   state: CombatState,
   boss: CombatUnit,
@@ -336,14 +364,10 @@ export function onBossTurnStartMechanic(
 ): void {
   const m = boss.bossMechanic;
   if (!m) return;
-  if (m.invulnerable && m.id === 'soul_totems') {
-    if (!state.units.some((u) => u.alive && u.bossAddKind === 'soul_totem')) {
-      breakBossInvulnerability(boss, 'All Soul Totems destroyed', events);
-    }
-  } else if (m.invulnerable && m.id === 'blood_tether') {
-    if (!state.units.some((u) => u.alive && u.bossAddKind === 'blood_tether')) {
-      breakBossInvulnerability(boss, 'Blood Tether broken', events);
-    }
+  if (m.invulnerable && m.id === 'soul_totems' && !state.units.some((u) => u.alive && u.bossAddKind === 'soul_totem')) {
+    breakBossInvulnerability(boss, 'All Soul Totems destroyed', events);
+  } else if (m.invulnerable && m.id === 'blood_tether' && !state.units.some((u) => u.alive && u.bossAddKind === 'blood_tether')) {
+    breakBossInvulnerability(boss, 'Blood Tether broken', events);
   }
   if (m.id === 'blood_tether' && state.units.some((u) => u.alive && u.bossAddKind === 'blood_tether')) {
     boss.ap = Math.max(1, boss.ap - 1);
@@ -352,33 +376,35 @@ export function onBossTurnStartMechanic(
 
   if (!m.invulnerable) {
     m.vulnerableTurnsLeft -= 1;
-    if (m.vulnerableTurnsLeft <= 0) {
-      m.invulnerable = true;
-      m.elementsHitThisRound = [];
-      m.crackCount = 0;
-      if (m.id === 'glyph_conduit') {
-        m.conduitPos = findEmptyWalkableTileNear(state, boss.pos, 2, 4) ?? undefined;
-      } else if (m.id === 'sacrificial_link') {
-        const hasMinion = state.units.some((u) => u.alive && u.bossAddKind === 'link_minion');
-        if (!hasMinion) {
-          const p = findEmptyWalkableTileNear(state, boss.pos, 1, 3);
-          if (p) spawnBossAdd(state, boss, 'link_minion', p, events);
-        }
-      } else if (m.id === 'collision_crack') {
-        m.unstableRunePos = findEmptyWalkableTileNear(state, boss.pos, 2, 4) ?? undefined;
-      } else if (m.id === 'range_ward') {
-        m.rangeWardPhase = m.rangeWardPhase === 'close' ? 'far' : 'close';
-      }
-      events.push({
-        type: 'boss_phase',
-        unitId: boss.id,
-        label: `🔒 ${BOSS_MECHANICS[m.id].name} resets!`,
-        pos: { ...boss.pos },
-      });
-    }
+    if (m.vulnerableTurnsLeft <= 0) resetBossPuzzleMechanic(state, boss, m, events);
   } else if (m.id === 'range_ward') {
     m.rangeWardPhase = m.rangeWardPhase === 'close' ? 'far' : 'close';
   }
+}
+
+function handleShellHitUnlock(
+  boss: CombatUnit,
+  m: NonNullable<CombatUnit['bossMechanic']>,
+  events: CombatEvent[],
+): void {
+  if ((m.shellHitsLeft ?? 0) <= 0) return;
+  m.shellHitsLeft = Math.max(0, (m.shellHitsLeft ?? 0) - 1);
+  if (m.shellHitsLeft <= 0) breakBossInvulnerability(boss, 'Shell shattered', events);
+}
+
+function handleCollisionCrackHit(
+  boss: CombatUnit,
+  m: NonNullable<CombatUnit['bossMechanic']>,
+  damageType: ElementId | 'collision' | 'poison',
+  events: CombatEvent[],
+): void {
+  if (damageType === 'collision') {
+    breakBossInvulnerability(boss, 'Collision impact', events);
+    return;
+  }
+  if (damageType !== 'poison') return;
+  m.crackCount = (m.crackCount ?? 0) + 1;
+  if (m.crackCount >= 2) breakBossInvulnerability(boss, 'Shell cracked', events);
 }
 
 export function onBossHitUnlockCheck(
@@ -390,40 +416,25 @@ export function onBossHitUnlockCheck(
   const m = boss.bossMechanic;
   if (!m || !m.invulnerable) return;
 
-  if (m.id === 'crystalline_shell' && (m.shellHitsLeft ?? 0) > 0) {
-    m.shellHitsLeft = Math.max(0, (m.shellHitsLeft ?? 0) - 1);
-    if (m.shellHitsLeft <= 0) {
-      breakBossInvulnerability(boss, 'Shell shattered', events);
-    }
+  if (m.id === 'crystalline_shell') {
+    handleShellHitUnlock(boss, m, events);
     return;
   }
-
   if (m.id === 'elemental_resonance') {
     const key = damageType === 'collision' || damageType === 'poison' ? `indirect_${damageType}` : damageType;
     const set = (m.elementsHitThisRound ??= []);
     if (!set.includes(key)) set.push(key);
-    if (set.length >= 2) {
-      breakBossInvulnerability(boss, 'Elemental Resonance', events);
-    }
+    if (set.length >= 2) breakBossInvulnerability(boss, 'Elemental Resonance', events);
     return;
   }
-
   if (m.id === 'range_ward' && attacker) {
     const dist = manhattan(attacker.pos, boss.pos);
     const ok = m.rangeWardPhase === 'close' ? dist >= 4 : dist <= 2;
-    if (ok) {
-      breakBossInvulnerability(boss, `Ward pierced at range ${dist}`, events);
-    }
+    if (ok) breakBossInvulnerability(boss, `Ward pierced at range ${dist}`, events);
     return;
   }
-
   if (m.id === 'collision_crack') {
-    if (damageType === 'collision') {
-      breakBossInvulnerability(boss, 'Collision impact', events);
-    } else if (damageType === 'poison') {
-      m.crackCount = (m.crackCount ?? 0) + 1;
-      if (m.crackCount >= 2) breakBossInvulnerability(boss, 'Shell cracked', events);
-    }
+    handleCollisionCrackHit(boss, m, damageType, events);
   }
 }
 

@@ -88,7 +88,8 @@ const heal = (
 const shd = (
   amount: number,
   target: 'ally' | 'self' | 'any' | 'summon' = 'self',
-): SpellEffect => ({ kind: 'shield', amount, target });
+  duration = 2,
+): SpellEffect => ({ kind: 'shield', amount, target, duration });
 const buff = (
   stat: BuffStat,
   amount: number,
@@ -175,7 +176,7 @@ const ALL_SPELLS: Spell[] = [
   def('berserker_transposition', 'Transposition', 'neutral', 2, 2, 1, 5, 'any', false, 'single', 1, 1, 'unit', 'leap',
     [swp('unit')]),
   def('berserker_coagulation', 'Coagulation', 'neutral', 6, 2, 0, 0, 'any', false, 'single', 2, 1, 'self', 'shield',
-    [{ kind: 'shield', amount: 12, target: 'self', bonusPerMissingHpPct: 24 }]),
+    [{ kind: 'shield', amount: 12, target: 'self', bonusPerMissingHpPct: 24, duration: 2 }]),
   def('berserker_reckless_leap', 'Reckless Leap', 'neutral', 12, 2, 1, 3, 'any', false, 'single', 2, 1, 'empty', 'leap',
     [tp, buff('dmg_pct', 15, 2, 'self')], { selfHpCostPct: 10 }),
   def('berserker_undying_rage', 'Undying Rage', 'neutral', 18, 3, 0, 0, 'any', false, 'single', 3, 1, 'self', 'shield',
@@ -756,7 +757,7 @@ const ALL_SPELLS: Spell[] = [
     [swp('ally'), buff('mp', 1, 1, 'ally'), buff('mp', 1, 1, 'self')], { rank3Perk: 'Grants 14 shield to ally' }),
   def('placer_cyclone_leap', 'Cyclone Leap', 'wind', 4, 3, 1, 4, 'any', false, 'cross1', 1, 1, 'empty', 'leap',
     [tp, dmg(15, 'wind'), push(1, 'enemy', { pushFromCenter: true })], { rank3Perk: 'AoE upgrades to ring1' }),
-  def('placer_tailwind_surge', 'Tailwind Surge', 'wind', 9, 3, 0, 3, 'any', false, 'cross1', 2, 1, 'any', 'buff' as VfxKind,
+  def('placer_tailwind_surge', 'Tailwind Surge', 'wind', 9, 3, 0, 3, 'any', false, 'cross1', 2, 1, 'any', 'shield',
     [buff('mp', 2, 1, 'ally'), buff('res_wind', 15, 2, 'ally')], { rank3Perk: 'Cleanses 1 debuff' }),
   def('placer_tempest_toss', 'Tempest Toss', 'wind', 15, 4, 1, 4, 'any', true, 'circle1', 2, 1, 'any', 'shockwave',
     [dmg(24, 'wind'), push(3, 'enemy', { pushFromCenter: true })], { rank3Perk: '+50% collision bonus dmg' }),
@@ -825,7 +826,7 @@ const ALL_SPELLS: Spell[] = [
   def('spellsword_blink_strike', 'Blink Strike', 'neutral', 2, 2, 1, 3, 'any', false, 'single', 2, 1, 'empty', 'leap',
     [tp, buff('mp', 1, 1, 'self')], { rank3Perk: 'Range +1' }),
   def('spellsword_runic_ward', 'Runic Ward', 'neutral', 6, 2, 0, 2, 'any', false, 'single', 2, 1, 'ally', 'shield',
-    [{ kind: 'shield', amount: 22, target: 'ally', bonusPerCharge: 5 }], { rank3Perk: 'Cleanse 1 debuff' }),
+    [{ kind: 'shield', amount: 22, target: 'ally', bonusPerCharge: 5, duration: 2 }], { rank3Perk: 'Cleanse 1 debuff' }),
   def('spellsword_spell_parry', 'Spell Parry', 'neutral', 11, 2, 0, 0, 'any', false, 'single', 3, 1, 'self', 'shield',
     [buff('all_res', 20, 2, 'self'), { kind: 'status', status: 'spell_parry', value: 1, duration: 2, target: 'self' }], { rank3Perk: 'Grants 20 shield' }),
   def('spellsword_convergence', 'Convergence', 'neutral', 17, 2, 0, 0, 'any', false, 'single', 3, 1, 'self', 'beam',
@@ -906,21 +907,21 @@ const ALL_SPELLS: Spell[] = [
     [dmg(14, 'light'), {
       kind: 'place_zone', zoneKind: 'puddle', name: 'Light Puddle', color: '#eab308', duration: 2, element: 'light',
       effects: [],
-      allyEffects: [{ kind: 'shield', amount: 10 }],
+      allyEffects: [{ kind: 'shield', amount: 10, duration: 2 }],
       enemyEffects: [{ kind: 'buff', stat: 'all_res', amount: -10, duration: 1 }],
     }], { rank3Aoe: 'cross1', rank3Perk: 'Puddle becomes cross1' }),
   def('alchemist_sun_elixir', 'Sun Elixir', 'light', 1, 3, 1, 5, 'any', true, 'cross1', 0, 2, 'any', 'heal',
     [buff('all_elem', 15, 2, 'ally'), dmg(15, 'light'), {
       kind: 'place_zone', zoneKind: 'puddle', name: 'Sun Puddle', color: '#facc15', duration: 2, element: 'light',
       effects: [],
-      allyEffects: [{ kind: 'shield', amount: 10 }],
+      allyEffects: [{ kind: 'shield', amount: 10, duration: 2 }],
       enemyEffects: [{ kind: 'buff', stat: 'all_res', amount: -10, duration: 1 }],
     }], { rank3Perk: 'Duration +1t' }),
   def('alchemist_purify_spray', 'Purify Spray', 'light', 4, 3, 1, 4, 'any', true, 'cross1', 1, 1, 'any', 'heal',
     [cln(1, 'ally'), dmg(18, 'light'), {
       kind: 'place_zone', zoneKind: 'puddle', name: 'Pure Puddle', color: '#fde047', duration: 2, element: 'light',
       effects: [],
-      allyEffects: [{ kind: 'cleanse', count: 1 }, { kind: 'shield', amount: 8 }],
+      allyEffects: [{ kind: 'cleanse', count: 1 }, { kind: 'shield', amount: 8, duration: 2 }],
       enemyEffects: [{ kind: 'buff', stat: 'all_res', amount: -10, duration: 1 }],
     }], { rank3Perk: 'Cleanse becomes 2' }),
   def('alchemist_golden_catalyst', 'Golden Catalyst', 'light', 9, 3, 2, 5, 'any', false, 'circle1', 2, 1, 'any', 'beam',

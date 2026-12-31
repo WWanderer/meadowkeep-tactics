@@ -43,86 +43,100 @@ export function createInitialSave(): SaveState {
   };
 }
 
+function migrateHeroOnLoad(hero: Hero, defaultSummonerSpells?: string[]): void {
+  hero.charPointsAlloc ??= emptyCharacteristicAlloc();
+  hero.charPointsAlloc.tackle ??= 0;
+  hero.charPointsAlloc.flee ??= 0;
+  hero.spellRanks ??= {};
+  hero.equipment ??= {};
+  if (hero.classId !== 'summoner' || !defaultSummonerSpells) return;
+  if (!hero.spellIds.some((sid) => !SPELLS[sid])) return;
+  hero.spellIds = [...defaultSummonerSpells];
+  for (const sid of Object.keys(hero.spellRanks)) {
+    if (!SPELLS[sid]) delete hero.spellRanks[sid];
+  }
+  if (hero.spellBarOrder) {
+    hero.spellBarOrder = hero.spellBarOrder.filter((sid) => Boolean(SPELLS[sid]));
+  }
+}
+
+function resolveLoadedHubPos(
+  parsed: Partial<SaveState>,
+): { currentHubMap: HubMapId; hubPos: { x: number; y: number } } {
+  const currentHubMap: HubMapId =
+    parsed.currentHubMap && parsed.currentHubMap in HUB_MAPS
+      ? parsed.currentHubMap
+      : 'town_square';
+  const map = HUB_MAPS[currentHubMap];
+  const rawPos = parsed.hubPos;
+  const validPos =
+    rawPos &&
+    inBounds(rawPos, map.width, map.height) &&
+    isWalkableTile(map.tiles[rawPos.y]?.[rawPos.x] ?? 'wall') &&
+    !map.npcs.some((n) => samePos(n.pos, rawPos));
+  return { currentHubMap, hubPos: validPos ? { ...rawPos } : { ...map.spawnPos } };
+}
+
+function clampUnitInterval(val: unknown, fallback: number): number {
+  return typeof val === 'number' ? Math.max(0, Math.min(1, val)) : fallback;
+}
+
+function isValidParsedSave(parsedRaw: unknown): parsedRaw is Partial<SaveState> & { party: Hero[] } {
+  if (!parsedRaw || typeof parsedRaw !== 'object') return false;
+  const parsed = parsedRaw as Partial<SaveState>;
+  return parsed.version === SAVE_VERSION && Array.isArray(parsed.party) && parsed.party.length > 0;
+}
+
+function hydrateSaveFromParsed(parsed: Partial<SaveState> & { party: Hero[] }): SaveState {
+  const roster = Array.isArray(parsed.roster) && parsed.roster.length > 0 ? parsed.roster : parsed.party;
+  const defaultSummonerSpells = createAllHeroes().find((h) => h.classId === 'summoner')?.spellIds;
+  for (const hero of roster) migrateHeroOnLoad(hero, defaultSummonerSpells);
+
+  const rosterById = new Map(roster.map((h) => [h.id, h]));
+  const rawActive =
+    Array.isArray(parsed.activePartyIds) && parsed.activePartyIds.length > 0
+      ? parsed.activePartyIds
+      : parsed.party.map((h) => h.id);
+  const activePartyIds = Array.from(new Set(rawActive.filter((id) => rosterById.has(id)))).slice(0, 4);
+  if (activePartyIds.length === 0 && roster.length > 0) activePartyIds.push(roster[0].id);
+  const party = activePartyIds.flatMap((id) => {
+    const hero = rosterById.get(id);
+    return hero ? [hero] : [];
+  });
+
+  const { currentHubMap, hubPos } = resolveLoadedHubPos(parsed);
+  const base = createInitialSave();
+  return {
+    ...base,
+    ...parsed,
+    version: SAVE_VERSION,
+    gold: typeof parsed.gold === 'number' ? parsed.gold : base.gold,
+    quests: Array.isArray(parsed.quests) ? parsed.quests : base.quests,
+    dungeonsCleared: typeof parsed.dungeonsCleared === 'number' ? parsed.dungeonsCleared : base.dungeonsCleared,
+    totalKills: typeof parsed.totalKills === 'number' ? parsed.totalKills : base.totalKills,
+    currentHubMap,
+    hubPos,
+    roster,
+    activePartyIds,
+    party,
+    inventory: Array.isArray(parsed.inventory) ? parsed.inventory : [],
+    materials: { ...createEmptyMaterials(), ...parsed.materials },
+    muted: typeof parsed.muted === 'boolean' ? parsed.muted : base.muted,
+    musicMuted: typeof parsed.musicMuted === 'boolean' ? parsed.musicMuted : false,
+    sfxVolume: clampUnitInterval(parsed.sfxVolume, 0.7),
+    musicVolume: clampUnitInterval(parsed.musicVolume, 0.45),
+  };
+}
+
 export function loadSave(storage?: Pick<Storage, 'getItem'>): SaveState {
   const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
   if (!store) return createInitialSave();
   try {
     const raw = store.getItem(SAVE_KEY);
     if (!raw) return createInitialSave();
-    const parsed = JSON.parse(raw) as SaveState;
-    // Clean reset for pre-elemental saves (no legacy converter)
-    if (
-      !parsed ||
-      parsed.version !== SAVE_VERSION ||
-      !Array.isArray(parsed.party) ||
-      parsed.party.length === 0
-    ) {
-      return createInitialSave();
-    }
-
-    const roster =
-      Array.isArray(parsed.roster) && parsed.roster.length > 0 ? parsed.roster : parsed.party;
-    const defaultSummonerSpells = createAllHeroes().find((h) => h.classId === 'summoner')?.spellIds;
-    for (const hero of roster) {
-      hero.charPointsAlloc ??= emptyCharacteristicAlloc();
-      hero.charPointsAlloc.tackle ??= 0;
-      hero.charPointsAlloc.flee ??= 0;
-      hero.spellRanks ??= {};
-      hero.equipment ??= {};
-      if (hero.classId === 'summoner' && defaultSummonerSpells && hero.spellIds.some((sid) => !SPELLS[sid])) {
-        hero.spellIds = [...defaultSummonerSpells];
-        for (const sid of Object.keys(hero.spellRanks)) {
-          if (!SPELLS[sid]) delete hero.spellRanks[sid];
-        }
-        if (hero.spellBarOrder) {
-          hero.spellBarOrder = hero.spellBarOrder.filter((sid) => Boolean(SPELLS[sid]));
-        }
-      }
-    }
-    const rosterById = new Map(roster.map((h) => [h.id, h]));
-    const rawActive =
-      Array.isArray(parsed.activePartyIds) && parsed.activePartyIds.length > 0
-        ? parsed.activePartyIds
-        : parsed.party.map((h) => h.id);
-    const activePartyIds = Array.from(new Set(rawActive.filter((id) => rosterById.has(id)))).slice(0, 4);
-    for (const h of roster) {
-      if (activePartyIds.length >= 4) break;
-      if (!activePartyIds.includes(h.id)) activePartyIds.push(h.id);
-    }
-    const party = activePartyIds.map((id) => rosterById.get(id)!).filter(Boolean);
-
-    const currentHubMap: HubMapId =
-      parsed.currentHubMap && parsed.currentHubMap in HUB_MAPS
-        ? parsed.currentHubMap
-        : 'town_square';
-    const map = HUB_MAPS[currentHubMap];
-    const rawPos = parsed.hubPos;
-    const validPos =
-      rawPos &&
-      inBounds(rawPos, map.width, map.height) &&
-      isWalkableTile(map.tiles[rawPos.y]?.[rawPos.x] ?? 'wall') &&
-      !map.npcs.some((n) => samePos(n.pos, rawPos));
-    const hubPos = validPos ? { ...rawPos } : { ...map.spawnPos };
-
-    return {
-      ...parsed,
-      version: SAVE_VERSION,
-      currentHubMap,
-      hubPos,
-      roster,
-      activePartyIds,
-      party,
-      inventory: Array.isArray(parsed.inventory) ? parsed.inventory : [],
-      materials: { ...createEmptyMaterials(), ...parsed.materials },
-      muted: parsed.muted,
-      musicMuted: typeof parsed.musicMuted === 'boolean' ? parsed.musicMuted : false,
-      sfxVolume:
-        typeof parsed.sfxVolume === 'number' ? Math.max(0, Math.min(1, parsed.sfxVolume)) : 0.7,
-      musicVolume:
-        typeof parsed.musicVolume === 'number'
-          ? Math.max(0, Math.min(1, parsed.musicVolume))
-          : 0.45,
-    };
+    const parsedRaw: unknown = JSON.parse(raw);
+    if (!isValidParsedSave(parsedRaw)) return createInitialSave();
+    return hydrateSaveFromParsed(parsedRaw);
   } catch {
     return createInitialSave();
   }

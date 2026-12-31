@@ -19,13 +19,152 @@ function hexCss(num: number): string {
 }
 
 export function tileVariantAt(x: number, y: number): TileVariant {
-  return (((x * 73856093) ^ (y * 19349663)) >>> 0 & 3) as TileVariant;
+  const v = ((x * 73856093) ^ (y * 19349663)) >>> 0 & 3;
+  if (v === 1) return 1;
+  if (v === 2) return 2;
+  if (v === 3) return 3;
+  return 0;
 }
 
 /**
  * Bakes a 2× supersampled isometric diamond tile for a given surface material,
  * chessboard parity (0 = even, 1 = odd), and variation index (0..3).
  */
+function drawGrassTileDetail(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  scale: number,
+  variant: TileVariant,
+  pal: ReturnType<typeof getSurfacePalette>,
+  rand: () => number,
+): void {
+  const tufts = 4 + (variant % 2);
+  for (let i = 0; i < tufts; i++) {
+    const gx = w * (0.2 + rand() * 0.6);
+    const gy = h * (0.28 + rand() * 0.48);
+    const isLight = i % 2 === 0;
+    ctx.strokeStyle = isLight ? pal.highlight : pal.shadow;
+    ctx.globalAlpha = isLight ? 0.28 : 0.22;
+    ctx.lineWidth = scale * 1.1;
+    ctx.lineCap = 'round';
+    for (let b = -1; b <= 1; b++) {
+      ctx.beginPath();
+      ctx.moveTo(gx + b * 2 * scale, gy);
+      ctx.quadraticCurveTo(
+        gx + b * 3.5 * scale, gy - 3 * scale,
+        gx + b * 4.5 * scale + (rand() - 0.5) * 2 * scale, gy - (3.5 + rand() * 2.5) * scale,
+      );
+      ctx.stroke();
+    }
+  }
+  if (variant === 3) {
+    const cx = w * (0.34 + rand() * 0.32);
+    const cy = h * (0.36 + rand() * 0.28);
+    ctx.fillStyle = pal.detail;
+    ctx.globalAlpha = 0.45;
+    for (const [ox, oy] of [[-2, 0], [1.8, -0.8], [0, 1.7]]) {
+      ctx.beginPath();
+      ctx.arc(cx + ox * scale, cy + oy * scale, 1.05 * scale, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawGravelTileDetail(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  scale: number,
+  variant: TileVariant,
+  pal: ReturnType<typeof getSurfacePalette>,
+  rand: () => number,
+): void {
+  for (let i = 0; i < 4; i++) {
+    ctx.fillStyle = i % 2 === 0 ? pal.highlight : pal.shadow;
+    ctx.globalAlpha = 0.14;
+    ctx.beginPath();
+    ctx.ellipse(w * (0.2 + rand() * 0.6), h * (0.25 + rand() * 0.5), (5 + rand() * 5) * scale, (2.4 + rand() * 2.2) * scale, (rand() - 0.5) * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (let i = 0; i < 5 + variant; i++) {
+    const rx = (1.5 + rand() * 2.2) * scale;
+    ctx.fillStyle = i % 3 === 0 ? pal.shadow : pal.highlight;
+    ctx.globalAlpha = i % 3 === 0 ? 0.26 : 0.3;
+    ctx.beginPath();
+    ctx.ellipse(w * (0.18 + rand() * 0.64), h * (0.22 + rand() * 0.56), rx, rx * 0.56, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawStoneTileDetail(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  scale: number,
+  variant: TileVariant,
+  pal: ReturnType<typeof getSurfacePalette>,
+  rand: () => number,
+): void {
+  const hw = w / 2;
+  const hh = h / 2;
+  ctx.strokeStyle = pal.shadow;
+  ctx.globalAlpha = 0.32;
+  ctx.lineWidth = scale * 1.1;
+  ctx.beginPath();
+  if (variant === 0 || variant === 2) {
+    ctx.moveTo(hw * 0.5, hh * 0.5);
+    ctx.lineTo(hw * 1.5, hh * 1.5);
+  } else {
+    ctx.moveTo(hw * 1.5, hh * 0.5);
+    ctx.lineTo(hw * 0.5, hh * 1.5);
+  }
+  ctx.stroke();
+  if (variant === 3) {
+    ctx.globalAlpha = 0.26;
+    ctx.beginPath();
+    ctx.moveTo(hw * 0.72, hh * 0.9);
+    ctx.lineTo(hw * 0.95, hh * 1.08);
+    ctx.lineTo(hw * 1.18, hh * 0.98);
+    ctx.stroke();
+  }
+  for (let i = 0; i < 18; i++) {
+    ctx.fillStyle = rand() > 0.5 ? pal.highlight : pal.shadow;
+    ctx.globalAlpha = 0.1;
+    const r = (0.8 + rand() * 1.1) * scale;
+    ctx.fillRect(rand() * w, rand() * h, r, r * 0.7);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawDirtTileDetail(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  scale: number,
+  pal: ReturnType<typeof getSurfacePalette>,
+  rand: () => number,
+): void {
+  for (let i = 0; i < 10; i++) {
+    ctx.fillStyle = i % 2 === 0 ? pal.highlight : pal.shadow;
+    ctx.globalAlpha = 0.18;
+    ctx.beginPath();
+    ctx.ellipse(w * (0.2 + rand() * 0.6), h * (0.25 + rand() * 0.5), (3 + rand() * 4) * scale, (1.4 + rand() * 1.8) * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+const SURFACE_SEEDS: Record<TileSurfaceId, number> = {
+  grass: 1103,
+  gravel: 2207,
+  forge_stone: 3313,
+  dirt: 4421,
+  cobble: 5527,
+};
+
 export function createSurfaceTileCanvas(
   theme: RendererTheme,
   surface: TileSurfaceId,
@@ -46,144 +185,21 @@ export function createSurfaceTileCanvas(
   if (!ctx) return canvas;
 
   const pal = getSurfacePalette(theme, surface);
-  const baseColor = parity === 0 ? pal.baseEven : pal.baseOdd;
-  const seed =
-    (surface === 'grass' ? 1103 : surface === 'gravel' ? 2207 : surface === 'forge_stone' ? 3313 : surface === 'dirt' ? 4421 : 5527) +
-    parity * 97 +
-    variant * 389;
-  const rand = seededRand(seed);
+  const rand = seededRand((SURFACE_SEEDS[surface] ?? 5527) + parity * 97 + variant * 389);
 
   ctx.save();
   ctx.beginPath();
-  ctx.moveTo(hw, 0);
-  ctx.lineTo(w, hh);
-  ctx.lineTo(hw, h);
-  ctx.lineTo(0, hh);
+  ctx.moveTo(hw, 0); ctx.lineTo(w, hh); ctx.lineTo(hw, h); ctx.lineTo(0, hh);
   ctx.closePath();
   ctx.clip();
 
-  ctx.fillStyle = baseColor;
+  ctx.fillStyle = parity === 0 ? pal.baseEven : pal.baseOdd;
   ctx.fillRect(0, 0, w, h);
 
-  if (surface === 'grass') {
-    // Low-contrast curved grass blades
-    const tufts = 4 + (variant % 2);
-    for (let i = 0; i < tufts; i++) {
-      const gx = w * (0.2 + rand() * 0.6);
-      const gy = h * (0.28 + rand() * 0.48);
-      const isLight = i % 2 === 0;
-      ctx.strokeStyle = isLight ? pal.highlight : pal.shadow;
-      ctx.globalAlpha = isLight ? 0.28 : 0.22;
-      ctx.lineWidth = scale * 1.1;
-      ctx.lineCap = 'round';
-      for (let b = -1; b <= 1; b++) {
-        ctx.beginPath();
-        ctx.moveTo(gx + b * 2 * scale, gy);
-        ctx.quadraticCurveTo(
-          gx + b * 3.5 * scale,
-          gy - 3 * scale,
-          gx + b * 4.5 * scale + (rand() - 0.5) * 2 * scale,
-          gy - (3.5 + rand() * 2.5) * scale,
-        );
-        ctx.stroke();
-      }
-    }
-    // Occasional tiny clover dots on variant 3
-    if (variant === 3) {
-      const cx = w * (0.34 + rand() * 0.32);
-      const cy = h * (0.36 + rand() * 0.28);
-      ctx.fillStyle = pal.detail;
-      ctx.globalAlpha = 0.45;
-      for (const [ox, oy] of [[-2, 0], [1.8, -0.8], [0, 1.7]]) {
-        ctx.beginPath();
-        ctx.arc(cx + ox * scale, cy + oy * scale, 1.05 * scale, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    ctx.globalAlpha = 1;
-  } else if (surface === 'gravel') {
-    // Subtle flat sand patches
-    for (let i = 0; i < 4; i++) {
-      ctx.fillStyle = i % 2 === 0 ? pal.highlight : pal.shadow;
-      ctx.globalAlpha = 0.14;
-      ctx.beginPath();
-      ctx.ellipse(
-        w * (0.2 + rand() * 0.6),
-        h * (0.25 + rand() * 0.5),
-        (5 + rand() * 5) * scale,
-        (2.4 + rand() * 2.2) * scale,
-        (rand() - 0.5) * 0.5,
-        0,
-        Math.PI * 2,
-      );
-      ctx.fill();
-    }
-    // Low-contrast rounded pebbles
-    const pebbles = 5 + variant;
-    for (let i = 0; i < pebbles; i++) {
-      const px = w * (0.18 + rand() * 0.64);
-      const py = h * (0.22 + rand() * 0.56);
-      const rx = (1.5 + rand() * 2.2) * scale;
-      const ry = rx * 0.56;
-      ctx.fillStyle = i % 3 === 0 ? pal.shadow : pal.highlight;
-      ctx.globalAlpha = i % 3 === 0 ? 0.26 : 0.3;
-      ctx.beginPath();
-      ctx.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-  } else if (surface === 'forge_stone' || surface === 'cobble') {
-    // Subtle stone joint line across slab
-    ctx.strokeStyle = pal.shadow;
-    ctx.globalAlpha = 0.32;
-    ctx.lineWidth = scale * 1.1;
-    if (variant === 0 || variant === 2) {
-      ctx.beginPath();
-      ctx.moveTo(hw * 0.5, hh * 0.5);
-      ctx.lineTo(hw * 1.5, hh * 1.5);
-      ctx.stroke();
-    } else {
-      ctx.beginPath();
-      ctx.moveTo(hw * 1.5, hh * 0.5);
-      ctx.lineTo(hw * 0.5, hh * 1.5);
-      ctx.stroke();
-    }
-    // Subtle hairline crack on variant 3
-    if (variant === 3) {
-      ctx.globalAlpha = 0.26;
-      ctx.beginPath();
-      ctx.moveTo(hw * 0.72, hh * 0.9);
-      ctx.lineTo(hw * 0.95, hh * 1.08);
-      ctx.lineTo(hw * 1.18, hh * 0.98);
-      ctx.stroke();
-    }
-    // Soft stone grain specks
-    for (let i = 0; i < 18; i++) {
-      ctx.fillStyle = rand() > 0.5 ? pal.highlight : pal.shadow;
-      ctx.globalAlpha = 0.1;
-      const r = (0.8 + rand() * 1.1) * scale;
-      ctx.fillRect(rand() * w, rand() * h, r, r * 0.7);
-    }
-    ctx.globalAlpha = 1;
-  } else {
-    // Dirt: soft earthy sweeps and small grit flecks
-    for (let i = 0; i < 10; i++) {
-      ctx.fillStyle = i % 2 === 0 ? pal.highlight : pal.shadow;
-      ctx.globalAlpha = 0.18;
-      ctx.beginPath();
-      ctx.ellipse(
-        w * (0.2 + rand() * 0.6),
-        h * (0.25 + rand() * 0.5),
-        (3 + rand() * 4) * scale,
-        (1.4 + rand() * 1.8) * scale,
-        0,
-        0,
-        Math.PI * 2,
-      );
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-  }
+  if (surface === 'grass') drawGrassTileDetail(ctx, w, h, scale, variant, pal, rand);
+  else if (surface === 'gravel') drawGravelTileDetail(ctx, w, h, scale, variant, pal, rand);
+  else if (surface === 'forge_stone' || surface === 'cobble') drawStoneTileDetail(ctx, w, h, scale, variant, pal, rand);
+  else drawDirtTileDetail(ctx, w, h, scale, pal, rand);
 
   // Subtle top bevel & outer seam to preserve crisp chessboard grid readability
   ctx.strokeStyle = 'rgba(255,255,255,0.08)';
@@ -210,6 +226,48 @@ export function createSurfaceTileCanvas(
 /**
  * Draws organic feathered gravel path edges over neighboring grass tiles.
  */
+function drawGravelGrassSeam(
+  g: Graphics,
+  c: { x: number; y: number },
+  x: number,
+  y: number,
+  ei: number,
+  e: { ax: number; ay: number; bx: number; by: number; nx: number; ny: number },
+  s: number,
+  gravelColor: number,
+  gravelLight: number,
+  gravelShadow: number,
+  grassLight: number,
+  grassMid: number,
+): void {
+  const rand = seededRand((x * 197 + y * 571 + ei * 83) | 1);
+  const lobes = 2 + (rand() > 0.45 ? 1 : 0);
+  for (let li = 0; li < lobes; li++) {
+    const t = (li + 0.5) / lobes + (rand() - 0.5) * 0.14;
+    const px = c.x + e.ax + (e.bx - e.ax) * t;
+    const py = c.y + e.ay + (e.by - e.ay) * t;
+    const push = (2.2 + rand() * 2.8) * s;
+    g.ellipse(px + e.nx * push, py + e.ny * push, (5.2 + rand() * 3.5) * s, (2.6 + rand() * 1.8) * s).fill({
+      color: gravelColor,
+      alpha: 0.82,
+    });
+  }
+  for (let pi = 0; pi < 2; pi++) {
+    const t = 0.22 + rand() * 0.56;
+    const px = c.x + e.ax + (e.bx - e.ax) * t + e.nx * (1 + rand() * 3.2) * s;
+    const py = c.y + e.ay + (e.by - e.ay) * t + e.ny * (1 + rand() * 2.5) * s;
+    g.ellipse(px, py, (1.6 + rand() * 1.3) * s, (1 + rand() * 0.7) * s).fill({
+      color: pi === 0 ? gravelLight : gravelShadow,
+      alpha: 0.55,
+    });
+  }
+  const gt = 0.25 + rand() * 0.5;
+  const gx = c.x + e.ax + (e.bx - e.ax) * gt - e.nx * 1.2 * s;
+  const gy = c.y + e.ay + (e.by - e.ay) * gt - e.ny * 1.2 * s;
+  g.moveTo(gx - 2 * s, gy).lineTo(gx - 3.2 * s, gy - 4.2 * s).stroke({ color: grassLight, width: 1.2 * s, alpha: 0.65 });
+  g.moveTo(gx + 0.5 * s, gy).lineTo(gx + 1.4 * s, gy - 4.8 * s).stroke({ color: grassMid, width: 1.2 * s, alpha: 0.72 });
+}
+
 export function drawSurfaceTransitionDecals(
   g: Graphics,
   tiles: TileType[][],
@@ -232,66 +290,28 @@ export function drawSurfaceTransitionDecals(
   const grassMid = Number.parseInt(grassPal.baseEven.slice(1), 16);
   const grassLight = Number.parseInt(grassPal.highlight.slice(1), 16);
 
-  const surfaceAt = (x: number, y: number): TileSurfaceId =>
-    surfaceMap?.[y]?.[x] ?? defaultSurface;
-
-  const edges: Array<{ dx: number; dy: number; ax: number; ay: number; bx: number; by: number; nx: number; ny: number }> = [
-    { dx: -1, dy: 0, ax: -hw, ay: 0, bx: 0, by: -hh, nx: -0.45, ny: -0.89 }, // Top-Left (NW)
-    { dx: 0, dy: -1, ax: 0, ay: -hh, bx: hw, by: 0, nx: 0.45, ny: -0.89 },   // Top-Right (NE)
-    { dx: 1, dy: 0, ax: hw, ay: 0, bx: 0, by: hh, nx: 0.45, ny: 0.89 },      // Bottom-Right (SE)
-    { dx: 0, dy: 1, ax: 0, ay: hh, bx: -hw, by: 0, nx: -0.45, ny: 0.89 },    // Bottom-Left (SW)
+  const surfaceAt = (x: number, y: number): TileSurfaceId => surfaceMap?.[y]?.[x] ?? defaultSurface;
+  const edges = [
+    { dx: -1, dy: 0, ax: -hw, ay: 0, bx: 0, by: -hh, nx: -0.45, ny: -0.89 },
+    { dx: 0, dy: -1, ax: 0, ay: -hh, bx: hw, by: 0, nx: 0.45, ny: -0.89 },
+    { dx: 1, dy: 0, ax: hw, ay: 0, bx: 0, by: hh, nx: 0.45, ny: 0.89 },
+    { dx: 0, dy: 1, ax: 0, ay: hh, bx: -hw, by: 0, nx: -0.45, ny: 0.89 },
   ];
 
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const tile = tiles[y][x];
-      if (tile === 'void') continue;
+      if (tile === 'void' || tile === 'water' || tile === 'wall' || surfaceAt(x, y) !== 'gravel') continue;
       const c = gridToScreen({ x, y }, iso);
-      const surf = surfaceAt(x, y);
-
-      // Feathered gravel lobes spilling onto adjacent grass edges
-      if (surf === 'gravel' && tile !== 'water' && tile !== 'wall') {
-        const gravelColor = (x + y) % 2 === 0 ? gravelEven : gravelOdd;
-        for (let ei = 0; ei < edges.length; ei++) {
-          const e = edges[ei];
-          const nx = x + e.dx;
-          const ny = y + e.dy;
-          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-          const nt = tiles[ny][nx];
-          if (nt === 'void' || nt === 'water') continue;
-          if (surfaceAt(nx, ny) !== 'grass') continue;
-
-          const rand = seededRand((x * 197 + y * 571 + ei * 83) | 1);
-          const lobes = 2 + (rand() > 0.45 ? 1 : 0);
-          for (let li = 0; li < lobes; li++) {
-            const t = (li + 0.5) / lobes + (rand() - 0.5) * 0.14;
-            const px = c.x + e.ax + (e.bx - e.ax) * t;
-            const py = c.y + e.ay + (e.by - e.ay) * t;
-            const push = (2.2 + rand() * 2.8) * s;
-            const rx = (5.2 + rand() * 3.5) * s;
-            const ry = (2.6 + rand() * 1.8) * s;
-            g.ellipse(px + e.nx * push, py + e.ny * push, rx, ry).fill({
-              color: gravelColor,
-              alpha: 0.82,
-            });
-          }
-          // Border pebbles
-          for (let pi = 0; pi < 2; pi++) {
-            const t = 0.22 + rand() * 0.56;
-            const px = c.x + e.ax + (e.bx - e.ax) * t + e.nx * (1 + rand() * 3.2) * s;
-            const py = c.y + e.ay + (e.by - e.ay) * t + e.ny * (1 + rand() * 2.5) * s;
-            g.ellipse(px, py, (1.6 + rand() * 1.3) * s, (1 + rand() * 0.7) * s).fill({
-              color: pi === 0 ? gravelLight : gravelShadow,
-              alpha: 0.55,
-            });
-          }
-          // Tiny grass tuft curling slightly back onto the gravel seam
-          const gt = 0.25 + rand() * 0.5;
-          const gx = c.x + e.ax + (e.bx - e.ax) * gt - e.nx * 1.2 * s;
-          const gy = c.y + e.ay + (e.by - e.ay) * gt - e.ny * 1.2 * s;
-          g.moveTo(gx - 2 * s, gy).lineTo(gx - 3.2 * s, gy - 4.2 * s).stroke({ color: grassLight, width: 1.2 * s, alpha: 0.65 });
-          g.moveTo(gx + 0.5 * s, gy).lineTo(gx + 1.4 * s, gy - 4.8 * s).stroke({ color: grassMid, width: 1.2 * s, alpha: 0.72 });
-        }
+      const gravelColor = (x + y) % 2 === 0 ? gravelEven : gravelOdd;
+      for (let ei = 0; ei < edges.length; ei++) {
+        const e = edges[ei];
+        const nx = x + e.dx;
+        const ny = y + e.dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const nt = tiles[ny][nx];
+        if (nt === 'void' || nt === 'water' || surfaceAt(nx, ny) !== 'grass') continue;
+        drawGravelGrassSeam(g, c, x, y, ei, e, s, gravelColor, gravelLight, gravelShadow, grassLight, grassMid);
       }
     }
   }

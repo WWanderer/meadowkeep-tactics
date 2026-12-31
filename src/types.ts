@@ -231,7 +231,7 @@ export interface StatusEffect {
 export type ZoneEffect =
   | { kind: 'damage'; amount: number; element: ElementId }
   | { kind: 'heal'; amount: number; element?: ElementId }
-  | { kind: 'shield'; amount: number }
+  | { kind: 'shield'; amount: number; duration?: number }
   | { kind: 'cleanse'; count: number }
   | { kind: 'buff'; stat: BuffStat; amount: number; duration: number }
   | { kind: 'status'; status: StatusKind; value: number; duration: number; element?: ElementId }
@@ -250,6 +250,7 @@ export interface GroundZone {
   turnsLeft: number;
   effects: ZoneEffect[];
   element?: ElementId;
+  sourceSpellId?: string;
   allyEffects?: ZoneEffect[];
   enemyEffects?: ZoneEffect[];
   chainBonusPct?: number;
@@ -666,6 +667,14 @@ export interface Buff {
   turnsLeft: number;
 }
 
+export interface ShieldEntry {
+  sourceId: string;
+  label: string;
+  amount: number;
+  /** Undefined means permanent (never expires at end of turn). */
+  turnsLeft?: number;
+}
+
 export interface CombatUnit {
   id: string;
   name: string;
@@ -702,7 +711,7 @@ export interface CombatUnit {
   hp: number;
   maxHp: number;
   shield: number;
-  shieldTimers?: { amount: number; turnsLeft: number }[];
+  shieldTimers?: ShieldEntry[];
   ap: number;
   maxAp: number;
   mp: number;

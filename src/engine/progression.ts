@@ -1,5 +1,5 @@
 import { BIOMES } from '../data/biomes.ts';
-import { ITEM_SETS, rollItemInstance } from '../data/items.ts';
+import { ITEM_SETS, MATERIAL_ORDER, rollItemInstance } from '../data/items.ts';
 import { MAX_SPELL_RANK, SPELLS } from '../data/spells.ts';
 import {
   type Blessing,
@@ -35,19 +35,16 @@ export interface ActiveSetSummary {
   startShield: number;
 }
 
+const NUMERIC_ITEM_STAT_KEYS = [
+  'maxHp', 'ap', 'mp', 'initiative', 'guile', 'tackle', 'flee',
+  'rangeBonus', 'critChance', 'critMult', 'allElem', 'allRes',
+] as const;
+
 export function mergeItemStats(target: ItemStats, add: ItemStats): void {
-  if (add.maxHp) target.maxHp = (target.maxHp ?? 0) + add.maxHp;
-  if (add.ap) target.ap = (target.ap ?? 0) + add.ap;
-  if (add.mp) target.mp = (target.mp ?? 0) + add.mp;
-  if (add.initiative) target.initiative = (target.initiative ?? 0) + add.initiative;
-  if (add.guile) target.guile = (target.guile ?? 0) + add.guile;
-  if (add.tackle) target.tackle = (target.tackle ?? 0) + add.tackle;
-  if (add.flee) target.flee = (target.flee ?? 0) + add.flee;
-  if (add.rangeBonus) target.rangeBonus = (target.rangeBonus ?? 0) + add.rangeBonus;
-  if (add.critChance) target.critChance = (target.critChance ?? 0) + add.critChance;
-  if (add.critMult) target.critMult = (target.critMult ?? 0) + add.critMult;
-  if (add.allElem) target.allElem = (target.allElem ?? 0) + add.allElem;
-  if (add.allRes) target.allRes = (target.allRes ?? 0) + add.allRes;
+  for (const k of NUMERIC_ITEM_STAT_KEYS) {
+    const v = add[k];
+    if (v) target[k] = (target[k] ?? 0) + v;
+  }
   if (add.elem) {
     target.elem ??= {};
     for (const el of ELEMENT_ORDER) {
@@ -215,6 +212,18 @@ export function respecCharacteristics(hero: Hero): void {
 
 // --- Material Drops & Crafting ---
 
+const ENEMY_DROP_MAP: Partial<Record<EnemyKind, { mat: MaterialId; fixed?: number }>> = {
+  wooling: { mat: 'wool_tuft' },
+  slime: { mat: 'slime_gel' },
+  goblin: { mat: 'goblin_scrap' },
+  shaman: { mat: 'hex_totem' },
+  gobking: { mat: 'crown_shard', fixed: 2 },
+  acid_spitter: { mat: 'bog_sludge' },
+  mire_brute: { mat: 'bog_sludge' },
+  spore_weaver: { mat: 'spore_cap' },
+  bog_matriarch: { mat: 'matriarch_heart', fixed: 2 },
+};
+
 export function rollMaterialDrops(
   defeated: EnemyKind[],
   isElite = false,
@@ -223,34 +232,30 @@ export function rollMaterialDrops(
 ): Partial<Record<MaterialId, number>> {
   const drops: Partial<Record<MaterialId, number>> = {};
   const add = (id: MaterialId, n: number) => {
-    if (n <= 0) return;
-    drops[id] = (drops[id] ?? 0) + n;
+    if (n > 0) drops[id] = (drops[id] ?? 0) + n;
   };
-
   for (const kind of defeated) {
-    if (kind === 'wooling') add('wool_tuft', isElite ? 2 : 1);
-    else if (kind === 'slime') add('slime_gel', isElite ? 2 : 1);
-    else if (kind === 'goblin') add('goblin_scrap', isElite ? 2 : 1);
-    else if (kind === 'shaman') add('hex_totem', isElite ? 2 : 1);
-    else if (kind === 'gobking') add('crown_shard', 2);
-    else if (kind === 'acid_spitter' || kind === 'mire_brute') add('bog_sludge', isElite ? 2 : 1);
-    else if (kind === 'spore_weaver') add('spore_cap', isElite ? 2 : 1);
-    else if (kind === 'bog_matriarch') add('matriarch_heart', 2);
+    const entry = ENEMY_DROP_MAP[kind];
+    if (entry) add(entry.mat, entry.fixed ?? (isElite ? 2 : 1));
   }
-  if (dungeonId && BIOMES[dungeonId]) {
-    const mats = BIOMES[dungeonId].dropMaterials;
-    if (mats.length > 0 && isBoss) add(mats[mats.length - 1], 1);
-    else if (mats.length > 0 && isElite) add(mats[0], 1);
+  const mats = dungeonId ? BIOMES[dungeonId]?.dropMaterials : undefined;
+  if (mats?.length) {
+    if (isBoss) add(mats[mats.length - 1], 1);
+    else if (isElite) add(mats[0], 1);
   }
   if (isBoss) add('forge_dust', 4);
   else if (isElite) add('forge_dust', 2);
   return drops;
 }
 
+function toMaterialId(key: string): MaterialId | null {
+  return MATERIAL_ORDER.find((m) => m === key) ?? null;
+}
+
 export function addMaterials(save: SaveState, drops: Partial<Record<MaterialId, number>>): void {
   for (const [k, v] of Object.entries(drops)) {
-    const id = k as MaterialId;
-    if (typeof v === 'number' && v > 0) {
+    const id = toMaterialId(k);
+    if (id && typeof v === 'number' && v > 0) {
       save.materials[id] = (save.materials[id] ?? 0) + v;
     }
   }
@@ -271,8 +276,8 @@ export function salvageInventoryItem(
 export function canCraftRecipe(save: SaveState, recipe: CraftingRecipe): boolean {
   if (save.gold < recipe.goldCost) return false;
   for (const [k, req] of Object.entries(recipe.materials)) {
-    const id = k as MaterialId;
-    if (typeof req === 'number' && (save.materials[id] ?? 0) < req) return false;
+    const id = toMaterialId(k);
+    if (id && typeof req === 'number' && (save.materials[id] ?? 0) < req) return false;
   }
   return true;
 }
@@ -280,8 +285,8 @@ export function canCraftRecipe(save: SaveState, recipe: CraftingRecipe): boolean
 export function getMaxCraftableQty(save: SaveState, recipe: CraftingRecipe): number {
   let max = recipe.goldCost > 0 ? Math.floor(save.gold / recipe.goldCost) : 99;
   for (const [k, req] of Object.entries(recipe.materials)) {
-    const id = k as MaterialId;
-    if (typeof req === 'number' && req > 0) {
+    const id = toMaterialId(k);
+    if (id && typeof req === 'number' && req > 0) {
       max = Math.min(max, Math.floor((save.materials[id] ?? 0) / req));
     }
   }
@@ -292,8 +297,8 @@ export function craftRecipe(save: SaveState, recipe: CraftingRecipe): GearItem |
   if (!canCraftRecipe(save, recipe)) return null;
   save.gold -= recipe.goldCost;
   for (const [k, req] of Object.entries(recipe.materials)) {
-    const id = k as MaterialId;
-    if (typeof req === 'number') save.materials[id] = (save.materials[id] ?? 0) - req;
+    const id = toMaterialId(k);
+    if (id && typeof req === 'number') save.materials[id] = (save.materials[id] ?? 0) - req;
   }
   const item = rollItemInstance(recipe.itemId, 'random');
   save.inventory.push(item);
@@ -318,79 +323,81 @@ export function xpForNextLevel(level: number): number {
 }
 
 function applyItemStatsToBlock(stats: StatBlock, src: ItemStats): void {
-  if (src.maxHp) stats.maxHp += src.maxHp;
-  if (src.ap) stats.ap += src.ap;
-  if (src.mp) stats.mp += src.mp;
+  const addScalar = (k: 'maxHp' | 'ap' | 'mp' | 'initiative' | 'guile', v?: number) => {
+    if (v) stats[k] += v;
+  };
+  addScalar('maxHp', src.maxHp);
+  addScalar('ap', src.ap);
+  addScalar('mp', src.mp);
+  addScalar('initiative', src.initiative);
+  addScalar('guile', src.guile);
   if (src.rangeBonus) stats.range += src.rangeBonus;
-  if (src.initiative) stats.initiative += src.initiative;
-  if (src.guile) stats.guile += src.guile;
   if (src.tackle) stats.tackle = (stats.tackle ?? 0) + src.tackle;
   if (src.flee) stats.flee = (stats.flee ?? 0) + src.flee;
   if (src.critChance) stats.critChance = (stats.critChance ?? 5) + src.critChance;
   if (src.critMult) stats.critMult = (stats.critMult ?? 1.5) + src.critMult;
-  if (src.allElem) {
-    for (const el of ELEMENT_ORDER) stats.elem[el] += src.allElem;
-  }
-  if (src.allRes) {
-    for (const el of ELEMENT_ORDER) stats.res[el] += src.allRes;
-  }
-  if (src.elem) {
-    for (const el of ELEMENT_ORDER) {
-      if (src.elem[el]) stats.elem[el] += src.elem[el];
-    }
-  }
-  if (src.res) {
-    for (const el of ELEMENT_ORDER) {
-      if (src.res[el]) stats.res[el] += src.res[el];
-    }
+  for (const el of ELEMENT_ORDER) {
+    stats.elem[el] += (src.allElem ?? 0) + (src.elem?.[el] ?? 0);
+    stats.res[el] += (src.allRes ?? 0) + (src.res?.[el] ?? 0);
   }
 }
 
-export function getEffectiveStats(hero: Hero, blessings: Blessing[] = []): StatBlock {
-  const lvlBonus = Math.max(0, hero.level - 1);
-  const alloc = hero.charPointsAlloc;
-  const elem = zeroElementStats();
-  const res = zeroElementStats();
-  for (const el of ELEMENT_ORDER) {
-    elem[el] = (hero.baseStats.elem?.[el] ?? 0) + (alloc?.elem?.[el] ?? 0);
-    res[el] = hero.baseStats.res?.[el] ?? 0;
-  }
-
-  const stats: StatBlock = {
-    maxHp: hero.baseStats.maxHp + lvlBonus * AUTO_HP_PER_LEVEL + (alloc?.vit ?? 0) * 2,
-    ap: hero.baseStats.ap,
-    mp: hero.baseStats.mp,
-    range: hero.baseStats.range ?? 0,
-    initiative: hero.baseStats.initiative + lvlBonus * 2,
-    guile: (hero.baseStats.guile ?? 0) + (alloc?.guile ?? 0),
-    tackle: (hero.baseStats.tackle ?? 0) + (alloc?.tackle ?? 0),
-    flee: (hero.baseStats.flee ?? 0) + (alloc?.flee ?? 0),
-    critChance: hero.baseStats.critChance ?? 5,
-    critMult: hero.baseStats.critMult ?? 1.5,
-    elem,
-    res,
-  };
-
-  for (const item of Object.values(hero.equipment)) {
-    if (!item) continue;
-    applyItemStatsToBlock(stats, item.stats);
-  }
-
-  const setBonus = getActiveSetBonuses(hero);
-  applyItemStatsToBlock(stats, setBonus.stats);
-
+function applyBlessingsToStats(stats: StatBlock, blessings: Blessing[]): void {
   for (const b of blessings) {
     if (b.modifier.stat && typeof b.modifier.value === 'number') {
       stats[b.modifier.stat] += b.modifier.value;
     }
-    if (b.modifier.allElem) {
-      for (const el of ELEMENT_ORDER) stats.elem[el] += b.modifier.allElem;
-    }
-    if (b.modifier.allRes) {
-      for (const el of ELEMENT_ORDER) stats.res[el] += b.modifier.allRes;
+    const allElem = b.modifier.allElem ?? 0;
+    const allRes = b.modifier.allRes ?? 0;
+    if (allElem || allRes) {
+      for (const el of ELEMENT_ORDER) {
+        stats.elem[el] += allElem;
+        stats.res[el] += allRes;
+      }
     }
   }
+}
 
+function sumBaseElemRes(hero: Hero): { elem: Record<ElementId, number>; res: Record<ElementId, number> } {
+  const elem = zeroElementStats();
+  const res = zeroElementStats();
+  const base = hero.baseStats;
+  const alloc = hero.charPointsAlloc;
+  for (const el of ELEMENT_ORDER) {
+    elem[el] = (base.elem?.[el] ?? 0) + (alloc?.elem?.[el] ?? 0);
+    res[el] = base.res?.[el] ?? 0;
+  }
+  return { elem, res };
+}
+
+function buildBaseHeroStatBlock(hero: Hero): StatBlock {
+  const lvlBonus = Math.max(0, hero.level - 1);
+  const alloc = hero.charPointsAlloc;
+  const base = hero.baseStats;
+  const { elem, res } = sumBaseElemRes(hero);
+  return {
+    maxHp: base.maxHp + lvlBonus * AUTO_HP_PER_LEVEL + (alloc?.vit ?? 0) * 2,
+    ap: base.ap,
+    mp: base.mp,
+    range: base.range ?? 0,
+    initiative: base.initiative + lvlBonus * 2,
+    guile: (base.guile ?? 0) + (alloc?.guile ?? 0),
+    tackle: (base.tackle ?? 0) + (alloc?.tackle ?? 0),
+    flee: (base.flee ?? 0) + (alloc?.flee ?? 0),
+    critChance: base.critChance ?? 5,
+    critMult: base.critMult ?? 1.5,
+    elem,
+    res,
+  };
+}
+
+export function getEffectiveStats(hero: Hero, blessings: Blessing[] = []): StatBlock {
+  const stats = buildBaseHeroStatBlock(hero);
+  for (const item of Object.values(hero.equipment)) {
+    if (item) applyItemStatsToBlock(stats, item.stats);
+  }
+  applyItemStatsToBlock(stats, getActiveSetBonuses(hero).stats);
+  applyBlessingsToStats(stats, blessings);
   return stats;
 }
 
@@ -420,7 +427,10 @@ export function syncSaveParty(save: SaveState): void {
   const byId = new Map(save.roster.map((h) => [h.id, h]));
   const ids = (save.activePartyIds ?? save.party.map((h) => h.id)).filter((id) => byId.has(id));
   save.activePartyIds = ids;
-  save.party = ids.map((id) => byId.get(id)!).filter(Boolean);
+  save.party = ids.flatMap((id) => {
+    const hero = byId.get(id);
+    return hero ? [hero] : [];
+  });
 }
 
 export function toggleRosterHero(save: SaveState, heroId: string): boolean {

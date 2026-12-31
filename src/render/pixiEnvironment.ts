@@ -354,148 +354,141 @@ function isExcluded(gx: number, gy: number, rect?: EnvBuildOptions['excludeRect'
   return gx >= rect.minX && gx <= rect.maxX && gy >= rect.minY && gy <= rect.maxY;
 }
 
+function isTallTreeClear(gx: number, gy: number, gridW: number, gridH: number): boolean {
+  const backClear = gx <= -1.4 || gy <= -1.4;
+  const frontClear = gx >= gridW + 1.8 || gy >= gridH + 1.8;
+  if (!backClear && !frontClear) return false;
+  if (gx > gridW - 0.5 && gx < gridW + 1.8 && gy > -0.5) return false;
+  if (gy > gridH - 0.5 && gy < gridH + 1.8 && gx > -0.5) return false;
+  return true;
+}
+
+function pickTownPropKind(r: number): PropPlacement['kind'] {
+  if (r < 0.28) return 'tree';
+  if (r < 0.46) return 'tall_tree';
+  if (r < 0.66) return 'bush';
+  if (r < 0.78) return 'rock';
+  if (r < 0.9) return 'flower';
+  return 'tuft';
+}
+
+function populateTownSquareProps(
+  propGfx: Graphics,
+  props: PropPlacement[],
+  opts: EnvBuildOptions,
+  rand: () => number,
+  scaleBase: number,
+): void {
+  const { gridW, gridH, iso } = opts;
+  const fences: Array<[number, number, number, number]> = [
+    [7.4, -1.15, 9.4, -1.15],
+    [12.15, 1.6, 12.15, 3.4],
+    [12.15, 7.6, 12.15, 9.6],
+    [-1.15, 7.8, -1.15, 10.2],
+    [7.6, 12.15, 9.8, 12.15],
+  ];
+  for (const [x0, y0, x1, y1] of fences) drawIsoFence(propGfx, x0, y0, x1, y1, iso);
+  drawSignpost(propGfx, 7.1, -1.0, iso, 'ne');
+  drawSignpost(propGfx, 12.0, 4.1, iso, 'se');
+
+  for (let i = 0; i < 34; i++) {
+    const side = i % 4;
+    const t = rand();
+    const offset = 0.35 + rand() * 0.85;
+    const gx = side === 0 ? -0.5 - offset : side === 1 ? gridW - 0.5 + offset : t * gridW - 0.5;
+    const gy = side === 2 ? -0.5 - offset : side === 3 ? gridH - 0.5 + offset : t * gridH - 0.5;
+    if (isOnTownRoad(gx, gy) || isExcluded(gx, gy, opts.excludeRect)) continue;
+    const p = gridToScreen({ x: gx, y: gy }, iso);
+    props.push({ depth: gx + gy, x: p.x, y: p.y, scale: scaleBase * (0.74 + rand() * 0.34), kind: i % 3 === 0 ? 'flower' : 'tuft' });
+  }
+
+  for (let i = 0; i < 68; i++) {
+    const gx = -5.8 + rand() * (gridW + 11.6);
+    const gy = -5.8 + rand() * (gridH + 11.6);
+    if ((gx > -1.35 && gx < gridW + 0.55 && gy > -1.35 && gy < gridH + 0.55) || isOnTownRoad(gx, gy) || isExcluded(gx, gy, opts.excludeRect)) continue;
+    const kind = pickTownPropKind(rand());
+    if ((kind === 'tree' || kind === 'tall_tree') && !isTallTreeClear(gx, gy, gridW, gridH)) continue;
+    const p = gridToScreen({ x: gx, y: gy }, iso);
+    props.push({ depth: gx + gy, x: p.x, y: p.y, scale: scaleBase * (0.8 + rand() * 0.42), kind });
+  }
+}
+
+const ARENA_PROP_TABLES: Record<EnvBuildOptions['theme']['envStyle'], ReadonlyArray<readonly [number, PropPlacement['kind']]>> = {
+  meadow: [[0.24, 'tree'], [0.38, 'tall_tree'], [0.56, 'bush'], [0.68, 'fence'], [0.84, 'tuft'], [1, 'rock']],
+  forest: [[0.28, 'tree'], [0.48, 'tall_tree'], [0.66, 'bush'], [0.82, 'rock'], [1, 'tuft']],
+  bog: [[0.3, 'tree'], [0.5, 'crystal'], [0.72, 'rock'], [0.86, 'bush'], [1, 'tuft']],
+  ruins: [[0.34, 'pillar'], [0.58, 'rock'], [0.76, 'crystal'], [1, 'bush']],
+  citadel: [[0.45, 'pillar'], [0.78, 'rock'], [1, 'crystal']],
+};
+
+function pickArenaPropKind(envStyle: EnvBuildOptions['theme']['envStyle'], r: number): PropPlacement['kind'] {
+  const table = ARENA_PROP_TABLES[envStyle] ?? ARENA_PROP_TABLES.citadel;
+  return table.find(([thresh]) => r < thresh)?.[1] ?? 'crystal';
+}
+
+function populateArenaProps(
+  props: PropPlacement[],
+  opts: EnvBuildOptions,
+  rand: () => number,
+  scaleBase: number,
+): void {
+  const { theme, gridW, gridH, iso } = opts;
+  for (let i = 0; i < 28; i++) {
+    const side = i % 4;
+    const t = rand();
+    const offset = 0.28 + rand() * 0.65;
+    const gx = side === 0 ? -0.5 - offset : side === 1 ? gridW - 0.5 + offset : t * gridW - 0.5;
+    const gy = side === 2 ? -0.5 - offset : side === 3 ? gridH - 0.5 + offset : t * gridH - 0.5;
+    const p = gridToScreen({ x: gx, y: gy }, iso);
+    props.push({ depth: gx + gy, x: p.x, y: p.y, scale: scaleBase * (0.72 + rand() * 0.36), kind: 'tuft' });
+  }
+  const count = theme.envStyle === 'citadel' ? 38 : 56;
+  for (let i = 0; i < count; i++) {
+    const gx = -5.5 + rand() * (gridW + 11);
+    const gy = -5.5 + rand() * (gridH + 11);
+    const inside = gx > -1.05 && gx < gridW + 0.25 && gy > -1.05 && gy < gridH + 0.25;
+    if (inside || isExcluded(gx, gy, opts.excludeRect)) continue;
+    const p = gridToScreen({ x: gx, y: gy }, iso);
+    props.push({ depth: gx + gy, x: p.x, y: p.y, scale: scaleBase * (0.78 + rand() * 0.48), kind: pickArenaPropKind(theme.envStyle, rand()) });
+  }
+}
+
+function drawEnvProp(
+  propGfx: Graphics,
+  pr: PropPlacement,
+  theme: EnvBuildOptions['theme'],
+  rand: () => number,
+): void {
+  switch (pr.kind) {
+    case 'tree': drawTree(propGfx, pr.x, pr.y, pr.scale, theme); break;
+    case 'tall_tree': drawTallTree(propGfx, pr.x, pr.y, pr.scale, theme); break;
+    case 'bush': drawBush(propGfx, pr.x, pr.y, pr.scale, theme); break;
+    case 'rock': drawRock(propGfx, pr.x, pr.y, pr.scale, theme); break;
+    case 'crystal': drawCrystal(propGfx, pr.x, pr.y, pr.scale, theme.propAccent); break;
+    case 'fence': drawFence(propGfx, pr.x, pr.y, pr.scale); break;
+    case 'pillar': drawBrokenPillar(propGfx, pr.x, pr.y, pr.scale, theme); break;
+    case 'flower': drawWildflowerPatch(propGfx, pr.x, pr.y, pr.scale, theme, rand); break;
+    case 'tuft': drawGrassTuft(propGfx, pr.x, pr.y, pr.scale, theme.foliageLight); break;
+  }
+}
+
 export function buildSurroundingEnvironment(envLayer: Container, opts: EnvBuildOptions): void {
-  const { theme, gridW, gridH, iso, seed, hubMapId } = opts;
-  const rand = seededRand(seed);
+  const rand = seededRand(opts.seed);
   const ground = new Graphics();
   drawGroundPatches(ground, opts, rand);
   envLayer.addChild(ground);
 
   const props: PropPlacement[] = [];
-  const scaleBase = Math.max(0.7, iso.tileW / 56);
+  const scaleBase = Math.max(0.7, opts.iso.tileW / 56);
   const propGfx = new Graphics();
 
-  if (hubMapId === 'town_square') {
-    // Cohesive roadside & pasture fence runs strictly outside the playable square and roads
-    const fences: Array<[number, number, number, number]> = [
-      [7.4, -1.15, 9.4, -1.15],
-      [12.15, 1.6, 12.15, 3.4],
-      [12.15, 7.6, 12.15, 9.6],
-      [-1.15, 7.8, -1.15, 10.2],
-      [7.6, 12.15, 9.8, 12.15],
-    ];
-    for (const [x0, y0, x1, y1] of fences) {
-      drawIsoFence(propGfx, x0, y0, x1, y1, iso);
-    }
-
-    // Trail signposts marking North (Training Gym) and East (Dungeon Gate) road exits
-    drawSignpost(propGfx, 7.1, -1.0, iso, 'ne');
-    drawSignpost(propGfx, 12.0, 4.1, iso, 'se');
-
-    // Low grass tufts & wildflower patches along the meadow seam (skipping roads & Forge roof)
-    for (let i = 0; i < 34; i++) {
-      const side = i % 4;
-      const t = rand();
-      const offset = 0.35 + rand() * 0.85;
-      const gx = side === 0 ? -0.5 - offset : side === 1 ? gridW - 0.5 + offset : t * gridW - 0.5;
-      const gy = side === 2 ? -0.5 - offset : side === 3 ? gridH - 0.5 + offset : t * gridH - 0.5;
-      if (isOnTownRoad(gx, gy) || isExcluded(gx, gy, opts.excludeRect)) continue;
-      const p = gridToScreen({ x: gx, y: gy }, iso);
-      props.push({
-        depth: gx + gy,
-        x: p.x,
-        y: p.y,
-        scale: scaleBase * (0.74 + rand() * 0.34),
-        kind: i % 3 === 0 ? 'flower' : 'tuft',
-      });
-    }
-
-    // Structured outer meadow groves across all 4 quadrants with zero foreground occlusion
-    for (let i = 0; i < 68; i++) {
-      const gx = -5.8 + rand() * (gridW + 11.6);
-      const gy = -5.8 + rand() * (gridH + 11.6);
-      const inside = gx > -1.35 && gx < gridW + 0.55 && gy > -1.35 && gy < gridH + 0.55;
-      if (inside || isOnTownRoad(gx, gy) || isExcluded(gx, gy, opts.excludeRect)) continue;
-
-      const r = rand();
-      let kind: PropPlacement['kind'];
-      if (r < 0.28) kind = 'tree';
-      else if (r < 0.46) kind = 'tall_tree';
-      else if (r < 0.66) kind = 'bush';
-      else if (r < 0.78) kind = 'rock';
-      else if (r < 0.9) kind = 'flower';
-      else kind = 'tuft';
-
-      // Enforce zero foreground occlusion over walkable tiles for tall trees
-      if (kind === 'tree' || kind === 'tall_tree') {
-        const backClear = gx <= -1.4 || gy <= -1.4;
-        const frontClear = gx >= gridW + 1.8 || gy >= gridH + 1.8;
-        if (!backClear && !frontClear) continue;
-        if ((gx > gridW - 0.5 && gx < gridW + 1.8 && gy > -0.5) || (gy > gridH - 0.5 && gy < gridH + 1.8 && gx > -0.5)) {
-          continue;
-        }
-      }
-
-      const p = gridToScreen({ x: gx, y: gy }, iso);
-      props.push({
-        depth: gx + gy,
-        x: p.x,
-        y: p.y,
-        scale: scaleBase * (0.8 + rand() * 0.42),
-        kind,
-      });
-    }
+  if (opts.hubMapId === 'town_square') {
+    populateTownSquareProps(propGfx, props, opts, rand, scaleBase);
   } else {
-    // Small ground-level grass tufts right along the arena seam to blend the border
-    for (let i = 0; i < 28; i++) {
-      const side = i % 4;
-      const t = rand();
-      const offset = 0.28 + rand() * 0.65;
-      const gx = side === 0 ? -0.5 - offset : side === 1 ? gridW - 0.5 + offset : t * gridW - 0.5;
-      const gy = side === 2 ? -0.5 - offset : side === 3 ? gridH - 0.5 + offset : t * gridH - 0.5;
-      const p = gridToScreen({ x: gx, y: gy }, iso);
-      props.push({
-        depth: gx + gy,
-        x: p.x,
-        y: p.y,
-        scale: scaleBase * (0.72 + rand() * 0.36),
-        kind: 'tuft',
-      });
-    }
-
-    // Scatter larger perimeter scenery strictly outside the playable arena (margin >= 1.05 tiles)
-    const count = theme.envStyle === 'citadel' ? 38 : 56;
-    for (let i = 0; i < count; i++) {
-      const gx = -5.5 + rand() * (gridW + 11);
-      const gy = -5.5 + rand() * (gridH + 11);
-      const inside = gx > -1.05 && gx < gridW + 0.25 && gy > -1.05 && gy < gridH + 0.25;
-      if (inside || isExcluded(gx, gy, opts.excludeRect)) continue;
-
-      const p = gridToScreen({ x: gx, y: gy }, iso);
-      const r = rand();
-      let kind: PropPlacement['kind'] = 'bush';
-      if (theme.envStyle === 'meadow') {
-        kind = r < 0.24 ? 'tree' : r < 0.38 ? 'tall_tree' : r < 0.56 ? 'bush' : r < 0.68 ? 'fence' : r < 0.84 ? 'tuft' : 'rock';
-      } else if (theme.envStyle === 'forest') {
-        kind = r < 0.28 ? 'tree' : r < 0.48 ? 'tall_tree' : r < 0.66 ? 'bush' : r < 0.82 ? 'rock' : 'tuft';
-      } else if (theme.envStyle === 'bog') {
-        kind = r < 0.3 ? 'tree' : r < 0.5 ? 'crystal' : r < 0.72 ? 'rock' : r < 0.86 ? 'bush' : 'tuft';
-      } else if (theme.envStyle === 'ruins') {
-        kind = r < 0.34 ? 'pillar' : r < 0.58 ? 'rock' : r < 0.76 ? 'crystal' : 'bush';
-      } else {
-        kind = r < 0.45 ? 'pillar' : r < 0.78 ? 'rock' : 'crystal';
-      }
-      props.push({
-        depth: gx + gy,
-        x: p.x,
-        y: p.y,
-        scale: scaleBase * (0.78 + rand() * 0.48),
-        kind,
-      });
-    }
+    populateArenaProps(props, opts, rand, scaleBase);
   }
 
   props.sort((a, b) => a.depth - b.depth);
-  for (const pr of props) {
-    if (pr.kind === 'tree') drawTree(propGfx, pr.x, pr.y, pr.scale, theme);
-    else if (pr.kind === 'tall_tree') drawTallTree(propGfx, pr.x, pr.y, pr.scale, theme);
-    else if (pr.kind === 'bush') drawBush(propGfx, pr.x, pr.y, pr.scale, theme);
-    else if (pr.kind === 'rock') drawRock(propGfx, pr.x, pr.y, pr.scale, theme);
-    else if (pr.kind === 'crystal') drawCrystal(propGfx, pr.x, pr.y, pr.scale, theme.propAccent);
-    else if (pr.kind === 'fence') drawFence(propGfx, pr.x, pr.y, pr.scale);
-    else if (pr.kind === 'pillar') drawBrokenPillar(propGfx, pr.x, pr.y, pr.scale, theme);
-    else if (pr.kind === 'flower') drawWildflowerPatch(propGfx, pr.x, pr.y, pr.scale, theme, rand);
-    else drawGrassTuft(propGfx, pr.x, pr.y, pr.scale, theme.foliageLight);
-  }
+  for (const pr of props) drawEnvProp(propGfx, pr, opts.theme, rand);
   envLayer.addChild(propGfx);
 }

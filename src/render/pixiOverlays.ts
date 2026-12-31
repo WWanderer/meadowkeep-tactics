@@ -16,6 +16,92 @@ function diamond(cx: number, cy: number, hw: number, hh: number): number[] {
   return [cx, cy - hh, cx + hw, cy, cx, cy + hh, cx - hw, cy];
 }
 
+const AURA_COLORS: Record<string, number> = {
+  protection: 0x3b82f6,
+  dread: 0xa855f7,
+  overgrowth: 0x65a30d,
+  tidal_renewal: 0x0ea5e9,
+  draconic_fervor: 0xc026d3,
+};
+
+function drawZoneCell(
+  g: Graphics,
+  kind: string,
+  col: number,
+  x: number,
+  y: number,
+  hw: number,
+  hh: number,
+  time: number,
+): void {
+  if (kind === 'glyph') {
+    const pulse = 0.24 + Math.sin(time * 3.8 + x + y) * 0.08;
+    g.poly(diamond(x, y, hw - 2, hh - 1)).fill({ color: col, alpha: pulse }).stroke({ color: col, alpha: 0.85, width: 2 });
+    g.poly(diamond(x, y, hw * 0.56, hh * 0.56)).stroke({ color: 0xffffff, alpha: 0.7, width: 1.4 });
+    return;
+  }
+  if (kind === 'puddle') {
+    const pulse = 0.34 + Math.sin(time * 2.8 + x * 0.05 + y * 0.05) * 0.07;
+    g.ellipse(x, y, hw * 0.78, hh * 0.78).fill({ color: col, alpha: pulse }).stroke({ color: col, alpha: 0.85, width: 1.8 });
+    g.ellipse(x - hw * 0.16, y - hh * 0.12, hw * 0.24, hh * 0.2).fill({ color: 0xffffff, alpha: 0.25 });
+    return;
+  }
+  g.poly(diamond(x, y, hw - 3, hh - 1.5)).fill({ color: col, alpha: 0.24 }).stroke({ color: col, alpha: 0.9, width: 2 });
+  g.moveTo(x - 5, y - 3).lineTo(x + 5, y + 3).stroke({ color: 0x1e160d, width: 2.2 });
+  g.moveTo(x + 5, y - 3).lineTo(x - 5, y + 3).stroke({ color: 0x1e160d, width: 2.2 });
+}
+
+function drawBossMechanicOverlays(
+  g: Graphics,
+  state: CombatState,
+  iso: IsoConfig,
+  hw: number,
+  hh: number,
+  time: number,
+): void {
+  const boss = state.units.find((u) => u.alive && u.isBoss && u.bossMechanic);
+  if (!boss?.bossMechanic) return;
+  const m = boss.bossMechanic;
+  const bSc = gridToScreen(boss.pos, iso);
+  if (m.conduitPos) {
+    const cSc = gridToScreen(m.conduitPos, iso);
+    g.poly(diamond(cSc.x, cSc.y, hw - 2, hh - 1))
+      .fill({ color: 0x38bdf8, alpha: 0.32 + Math.sin(time * 5) * 0.14 })
+      .stroke({ color: 0xfacc15, alpha: 0.95, width: 2.2 });
+    g.moveTo(bSc.x, bSc.y - 16).lineTo(cSc.x, cSc.y).stroke({ color: 0x38bdf8, alpha: 0.55, width: 2 });
+  }
+  if (m.unstableRunePos) {
+    const rSc = gridToScreen(m.unstableRunePos, iso);
+    g.poly(diamond(rSc.x, rSc.y, hw - 2, hh - 1))
+      .fill({ color: 0xf59e0b, alpha: 0.3 + Math.sin(time * 6) * 0.14 })
+      .stroke({ color: 0xfef08a, alpha: 0.95, width: 2.2 });
+  }
+  for (const add of state.units) {
+    if (!add.alive || !add.bossAddKind) continue;
+    const aSc = gridToScreen(add.pos, iso);
+    const linkCol = add.bossAddKind === 'soul_totem' ? 0x38bdf8 : add.bossAddKind === 'link_minion' ? 0xf59e0b : 0xef4444;
+    g.moveTo(bSc.x, bSc.y - 20).lineTo(aSc.x, aSc.y - 16).stroke({ color: linkCol, alpha: 0.65 + Math.sin(time * 5) * 0.25, width: 2.6 });
+  }
+}
+
+function drawUnitAuras(g: Graphics, state: CombatState, iso: IsoConfig, hw: number, hh: number, time: number): void {
+  const pulse = 0.14 + Math.sin(time * 3.2) * 0.04;
+  for (const u of state.units) {
+    if (!u.alive || !u.activeAura || u.activeAura.turnsLeft <= 0) continue;
+    const aura = u.activeAura;
+    const col = AURA_COLORS[aura.kind] ?? 0x10b981;
+    for (let dy = -aura.radius; dy <= aura.radius; dy++) {
+      for (let dx = -aura.radius; dx <= aura.radius; dx++) {
+        if (Math.abs(dx) + Math.abs(dy) > aura.radius) continue;
+        const tile = state.tiles[u.pos.y + dy]?.[u.pos.x + dx];
+        if (!tile || tile === 'wall' || tile === 'void') continue;
+        const sc = gridToScreen({ x: u.pos.x + dx, y: u.pos.y + dy }, iso);
+        g.poly(diamond(sc.x, sc.y, hw - 2, hh - 1)).fill({ color: col, alpha: pulse }).stroke({ color: col, alpha: 0.42, width: 1.2 });
+      }
+    }
+  }
+}
+
 export function drawGroundZones(g: Graphics, state: CombatState, iso: IsoConfig, time: number): void {
   const hw = iso.tileW / 2;
   const hh = iso.tileH / 2;
@@ -25,100 +111,21 @@ export function drawGroundZones(g: Graphics, state: CombatState, iso: IsoConfig,
       const tile = state.tiles[cell.y]?.[cell.x];
       if (!tile || tile === 'wall' || tile === 'void') continue;
       const sc = gridToScreen(cell, iso);
-      if (z.kind === 'glyph') {
-        const pulse = 0.24 + Math.sin(time * 3.8 + cell.x + cell.y) * 0.08;
-        g.poly(diamond(sc.x, sc.y, hw - 2, hh - 1))
-          .fill({ color: col, alpha: pulse })
-          .stroke({ color: col, alpha: 0.85, width: 2 });
-        g.poly(diamond(sc.x, sc.y, hw * 0.56, hh * 0.56))
-          .stroke({ color: 0xffffff, alpha: 0.7, width: 1.4 });
-      } else if (z.kind === 'puddle') {
-        const pulse = 0.34 + Math.sin(time * 2.8 + cell.x * 1.3 + cell.y) * 0.07;
-        g.ellipse(sc.x, sc.y, hw * 0.78, hh * 0.78)
-          .fill({ color: col, alpha: pulse })
-          .stroke({ color: col, alpha: 0.85, width: 1.8 });
-        g.ellipse(sc.x - hw * 0.16, sc.y - hh * 0.12, hw * 0.24, hh * 0.2)
-          .fill({ color: 0xffffff, alpha: 0.25 });
-      } else {
-        g.poly(diamond(sc.x, sc.y, hw - 3, hh - 1.5))
-          .fill({ color: col, alpha: 0.24 })
-          .stroke({ color: col, alpha: 0.9, width: 2 });
-        g.moveTo(sc.x - 5, sc.y - 3).lineTo(sc.x + 5, sc.y + 3).stroke({ color: 0x1e160d, width: 2.2 });
-        g.moveTo(sc.x + 5, sc.y - 3).lineTo(sc.x - 5, sc.y + 3).stroke({ color: 0x1e160d, width: 2.2 });
-      }
+      drawZoneCell(g, z.kind, col, sc.x, sc.y, hw, hh, time);
     }
   }
 
-  // Moving Paladin Auras (tiles within Manhattan radius of aura owner)
-  for (const u of state.units) {
-    if (!u.alive || !u.activeAura || u.activeAura.turnsLeft <= 0) continue;
-    const aura = u.activeAura;
-    const col =
-      aura.kind === 'protection'
-        ? 0x3b82f6
-        : aura.kind === 'dread'
-          ? 0xa855f7
-          : aura.kind === 'overgrowth'
-            ? 0x65a30d
-            : aura.kind === 'tidal_renewal'
-              ? 0x0ea5e9
-              : aura.kind === 'draconic_fervor'
-                ? 0xc026d3
-                : 0x10b981;
-    const pulse = 0.14 + Math.sin(time * 3.2) * 0.04;
-    for (let dy = -aura.radius; dy <= aura.radius; dy++) {
-      for (let dx = -aura.radius; dx <= aura.radius; dx++) {
-        if (Math.abs(dx) + Math.abs(dy) > aura.radius) continue;
-        const x = u.pos.x + dx;
-        const y = u.pos.y + dy;
-        const tile = state.tiles[y]?.[x];
-        if (!tile || tile === 'wall' || tile === 'void') continue;
-        const sc = gridToScreen({ x, y }, iso);
-        g.poly(diamond(sc.x, sc.y, hw - 2, hh - 1))
-          .fill({ color: col, alpha: pulse })
-          .stroke({ color: col, alpha: 0.42, width: 1.2 });
-      }
-    }
-  }
+  drawUnitAuras(g, state, iso, hw, hh, time);
 
-  // Pending Volatile explosions
+  const expPulse = 0.28 + Math.sin(time * 9) * 0.16;
   for (const exp of state.pendingExplosions ?? []) {
-    const pulse = 0.28 + Math.sin(time * 9) * 0.16;
     for (const cell of exp.cells) {
       const sc = gridToScreen(cell, iso);
-      g.poly(diamond(sc.x, sc.y, hw - 2, hh - 1))
-        .fill({ color: 0xf97316, alpha: pulse })
-        .stroke({ color: 0xfef08a, alpha: 0.9, width: 2 });
+      g.poly(diamond(sc.x, sc.y, hw - 2, hh - 1)).fill({ color: 0xf97316, alpha: expPulse }).stroke({ color: 0xfef08a, alpha: 0.9, width: 2 });
     }
   }
 
-  // Boss mechanic tiles & animated link lines
-  const boss = state.units.find((u) => u.alive && u.isBoss && u.bossMechanic);
-  if (boss?.bossMechanic) {
-    const m = boss.bossMechanic;
-    const bSc = gridToScreen(boss.pos, iso);
-    if (m.conduitPos) {
-      const cSc = gridToScreen(m.conduitPos, iso);
-      const pulse = 0.32 + Math.sin(time * 5) * 0.14;
-      g.poly(diamond(cSc.x, cSc.y, hw - 2, hh - 1))
-        .fill({ color: 0x38bdf8, alpha: pulse })
-        .stroke({ color: 0xfacc15, alpha: 0.95, width: 2.2 });
-      g.moveTo(bSc.x, bSc.y - 16).lineTo(cSc.x, cSc.y).stroke({ color: 0x38bdf8, alpha: 0.55, width: 2 });
-    }
-    if (m.unstableRunePos) {
-      const rSc = gridToScreen(m.unstableRunePos, iso);
-      const pulse = 0.3 + Math.sin(time * 6) * 0.14;
-      g.poly(diamond(rSc.x, rSc.y, hw - 2, hh - 1))
-        .fill({ color: 0xf59e0b, alpha: pulse })
-        .stroke({ color: 0xfef08a, alpha: 0.95, width: 2.2 });
-    }
-    for (const add of state.units) {
-      if (!add.alive || !add.bossAddKind) continue;
-      const aSc = gridToScreen(add.pos, iso);
-      const linkCol = add.bossAddKind === 'soul_totem' ? 0x38bdf8 : add.bossAddKind === 'link_minion' ? 0xf59e0b : 0xef4444;
-      g.moveTo(bSc.x, bSc.y - 20).lineTo(aSc.x, aSc.y - 16).stroke({ color: linkCol, alpha: 0.65 + Math.sin(time * 5) * 0.25, width: 2.6 });
-    }
-  }
+  drawBossMechanicOverlays(g, state, iso, hw, hh, time);
 
   // Leeching Aura rings
   for (const u of state.units) {
@@ -129,74 +136,91 @@ export function drawGroundZones(g: Graphics, state: CombatState, iso: IsoConfig,
   }
 }
 
+interface TacticalSets {
+  rangeMap: Map<string, boolean>;
+  aoeSet: Set<string>;
+  pathSet: Set<string>;
+  prepSet: Set<string>;
+  threatMoveSet: Set<string>;
+  threatAtkSet: Set<string>;
+}
+
+function drawTacticalCell(
+  g: Graphics,
+  data: RenderContextData,
+  state: CombatState,
+  sets: TacticalSets,
+  x: number,
+  y: number,
+  sc: { x: number; y: number },
+  hw: number,
+  hh: number,
+): void {
+  const key = `${x},${y}`;
+  const pts = diamond(sc.x, sc.y, hw - 1, hh - 0.5);
+  if (state.phase === 'prep' && sets.prepSet.has(key)) {
+    const fillAlpha = state.isTraining ? 0.14 : 0.36;
+    const strokeAlpha = state.isTraining ? 0.35 : 0.9;
+    g.poly(pts).fill({ color: 0x3b82f6, alpha: fillAlpha }).stroke({ color: 0x1d4ed8, alpha: strokeAlpha, width: 1.6 });
+  }
+  if (!data.selectedSpell && sets.threatAtkSet.has(key)) {
+    g.poly(pts).fill({ color: 0xdc2626, alpha: 0.24 }).stroke({ color: 0xb91c1c, alpha: 0.65, width: 1.2 });
+  } else if (!data.selectedSpell && sets.threatMoveSet.has(key)) {
+    g.poly(pts).fill({ color: 0xdc2626, alpha: 0.14 }).stroke({ color: 0xdc2626, alpha: 0.45, width: 1.1 });
+  }
+  if (data.selectedSpell && sets.rangeMap.has(key)) {
+    if (sets.rangeMap.get(key)) {
+      g.poly(pts).fill({ color: 0x4f46e5, alpha: 0.34 }).stroke({ color: 0x6366f1, alpha: 0.9, width: 1.5 });
+    } else {
+      g.poly(pts).fill({ color: 0x991b1b, alpha: 0.22 }).stroke({ color: 0x7f1d1d, alpha: 0.72, width: 1.2 });
+      g.moveTo(sc.x - hw * 0.45, sc.y - hh * 0.2).lineTo(sc.x + hw * 0.45, sc.y + hh * 0.2).stroke({ color: 0xef4444, alpha: 0.45, width: 1.2 });
+    }
+  } else if (data.reachableCells?.has(key)) {
+    g.poly(pts).fill({ color: 0x14b8a6, alpha: 0.34 }).stroke({ color: 0x2dd4bf, alpha: 0.85, width: 1.5 });
+  }
+  if (sets.pathSet.has(key)) {
+    g.poly(pts).fill({ color: 0x14b8a6, alpha: 0.56 }).stroke({ color: 0xffffff, alpha: 0.9, width: 1.8 });
+  }
+  if (sets.aoeSet.has(key)) {
+    g.poly(pts).fill({ color: 0xf59e0b, alpha: 0.54 }).stroke({ color: 0xfbbf24, alpha: 0.95, width: 2 });
+  }
+  if (data.hoverCell && samePos(data.hoverCell, { x, y })) {
+    g.poly(pts).fill({ color: 0xffffff, alpha: 0.2 }).stroke({ color: 0xfde68a, alpha: 0.95, width: 2 });
+  }
+}
+
 export function drawTacticalOverlays(g: Graphics, data: RenderContextData, iso: IsoConfig): void {
   const state = data.combat;
   if (!state) return;
   const hw = iso.tileW / 2;
   const hh = iso.tileH / 2;
-
-  const rangeMap = new Map<string, boolean>();
-  if (data.rangeCells) {
-    for (const rc of data.rangeCells) rangeMap.set(posKey(rc.pos), rc.inLoS);
-  }
-  const aoeSet = new Set((data.hoverAoE ?? []).map(posKey));
-  const pathSet = new Set((data.hoverPath ?? []).map(posKey));
-  const prepSet = new Set(state.prepTiles.map(posKey));
-  const threatMoveSet = new Set((data.enemyThreat?.moveCells ?? []).map(posKey));
-  const threatAtkSet = new Set((data.enemyThreat?.attackCells ?? []).map(posKey));
+  const sets: TacticalSets = {
+    rangeMap: new Map((data.rangeCells ?? []).map((rc) => [posKey(rc.pos), rc.inLoS])),
+    aoeSet: new Set((data.hoverAoE ?? []).map(posKey)),
+    pathSet: new Set((data.hoverPath ?? []).map(posKey)),
+    prepSet: new Set(state.prepTiles.map(posKey)),
+    threatMoveSet: new Set((data.enemyThreat?.moveCells ?? []).map(posKey)),
+    threatAtkSet: new Set((data.enemyThreat?.attackCells ?? []).map(posKey)),
+  };
 
   for (let y = 0; y < state.height; y++) {
     for (let x = 0; x < state.width; x++) {
       const tile = state.tiles[y][x];
       if (tile === 'wall' || tile === 'void') continue;
-      const key = `${x},${y}`;
-      const sc = gridToScreen({ x, y }, iso);
-      const pts = diamond(sc.x, sc.y, hw - 1, hh - 0.5);
-
-      if (state.phase === 'prep' && prepSet.has(key)) {
-        const fillAlpha = state.isTraining ? 0.14 : 0.36;
-        const strokeAlpha = state.isTraining ? 0.35 : 0.9;
-        g.poly(pts).fill({ color: 0x3b82f6, alpha: fillAlpha }).stroke({ color: 0x1d4ed8, alpha: strokeAlpha, width: 1.6 });
-      }
-      if (!data.selectedSpell && threatAtkSet.has(key)) {
-        g.poly(pts).fill({ color: 0xdc2626, alpha: 0.24 }).stroke({ color: 0xb91c1c, alpha: 0.65, width: 1.2 });
-      } else if (!data.selectedSpell && threatMoveSet.has(key)) {
-        g.poly(pts).fill({ color: 0xdc2626, alpha: 0.14 }).stroke({ color: 0xdc2626, alpha: 0.45, width: 1.1 });
-      }
-
-      if (data.selectedSpell && rangeMap.has(key)) {
-        if (rangeMap.get(key)) {
-          g.poly(pts).fill({ color: 0x4f46e5, alpha: 0.34 }).stroke({ color: 0x6366f1, alpha: 0.9, width: 1.5 });
-        } else {
-          g.poly(pts).fill({ color: 0x991b1b, alpha: 0.22 }).stroke({ color: 0x7f1d1d, alpha: 0.72, width: 1.2 });
-          g.moveTo(sc.x - hw * 0.45, sc.y - hh * 0.2).lineTo(sc.x + hw * 0.45, sc.y + hh * 0.2).stroke({ color: 0xef4444, alpha: 0.45, width: 1.2 });
-        }
-      } else if (data.reachableCells?.has(key)) {
-        g.poly(pts).fill({ color: 0x14b8a6, alpha: 0.34 }).stroke({ color: 0x2dd4bf, alpha: 0.85, width: 1.5 });
-      }
-      if (pathSet.has(key)) {
-        g.poly(pts).fill({ color: 0x14b8a6, alpha: 0.56 }).stroke({ color: 0xffffff, alpha: 0.9, width: 1.8 });
-      }
-      if (aoeSet.has(key)) {
-        g.poly(pts).fill({ color: 0xf59e0b, alpha: 0.54 }).stroke({ color: 0xfbbf24, alpha: 0.95, width: 2 });
-      }
-      if (data.hoverCell && samePos(data.hoverCell, { x, y })) {
-        g.poly(pts).fill({ color: 0xffffff, alpha: 0.2 }).stroke({ color: 0xfde68a, alpha: 0.95, width: 2 });
-      }
+      drawTacticalCell(g, data, state, sets, x, y, gridToScreen({ x, y }, iso), hw, hh);
     }
   }
 
   if (data.hoverPath && data.hoverPath.length > 0 && data.activeUnitId) {
     const activeU = state.units.find((u) => u.id === data.activeUnitId && u.alive);
-    if (activeU) {
-      const start = gridToScreen(activeU.pos, iso);
-      g.moveTo(start.x, start.y);
-      for (const p of data.hoverPath) {
-        const ps = gridToScreen(p, iso);
-        g.lineTo(ps.x, ps.y);
-      }
-      g.stroke({ color: 0xffffff, alpha: 0.9, width: 2.5 });
+    if (!activeU) return;
+    const start = gridToScreen(activeU.pos, iso);
+    g.moveTo(start.x, start.y);
+    for (const p of data.hoverPath) {
+      const ps = gridToScreen(p, iso);
+      g.lineTo(ps.x, ps.y);
     }
+    g.stroke({ color: 0xffffff, alpha: 0.9, width: 2.5 });
   }
 }
 

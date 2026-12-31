@@ -3,6 +3,8 @@ import { createAllHeroes } from '../src/data/classes.ts';
 import { getUnitSpell } from '../src/data/spells.ts';
 import { chooseNextAlliedSummonAction } from '../src/engine/ai.ts';
 import {
+  addShieldToUnit,
+  applyDamageToUnit,
   calcElementalDamage,
   castSpell,
   endTurn,
@@ -361,8 +363,10 @@ describe('Summoner Class Rework', () => {
     const vesper = save.roster!.find((h) => h.classId === 'summoner')!;
     vesper.spellIds = ['summoner_dew_dart', 'summoner_spirit_link'];
     vesper.spellRanks = { summoner_dew_dart: 2 };
-    delete (vesper.charPointsAlloc as unknown as Record<string, unknown>).tackle;
-    delete (vesper.charPointsAlloc as unknown as Record<string, unknown>).flee;
+    if (vesper.charPointsAlloc) {
+      Reflect.deleteProperty(vesper.charPointsAlloc, 'tackle');
+      Reflect.deleteProperty(vesper.charPointsAlloc, 'flee');
+    }
 
     const fakeStorage = {
       getItem: () => JSON.stringify(save),
@@ -445,5 +449,64 @@ describe('Summoner Class Rework', () => {
     endTurn(state); // back to Vesper
     endTurn(state); // back to Mila
     expect(mUnit.ap).toBe(baseAp);
+  });
+
+  it('tracks all shields in shieldTimers, overwrites same timed source, stacks permanent/different sources, and absorbs soonest-expiring first', () => {
+    const { state, caster } = setupSummonerCombat();
+    caster.shield = 0;
+
+    // Permanent shield (e.g., Boss Phase 2 / Bulwark) accumulates inside shieldTimers
+    addShieldToUnit(caster, 10, undefined, 'elite_bulwark', 'Bulwark');
+    addShieldToUnit(caster, 5, undefined, 'elite_bulwark', 'Bulwark');
+    expect(caster.shield).toBe(15);
+    expect(caster.shieldTimers).toEqual([
+      { sourceId: 'elite_bulwark', label: 'Bulwark', amount: 15, turnsLeft: undefined },
+    ]);
+
+    // Source A applied with 20 (2t)
+    addShieldToUnit(caster, 20, 2, 'spell_a', 'Spell A');
+    expect(caster.shield).toBe(35);
+    expect(caster.shieldTimers?.find((t) => t.sourceId === 'spell_a')).toEqual({
+      sourceId: 'spell_a',
+      label: 'Spell A',
+      amount: 20,
+      turnsLeft: 2,
+    });
+
+    // Source B applied with 10 (1t) -> stacks additively
+    addShieldToUnit(caster, 10, 1, 'spell_b', 'Spell B');
+    expect(caster.shield).toBe(45);
+    expect(caster.shieldTimers).toHaveLength(3);
+
+    // Re-applying Source A overwrites unconditionally (20 -> 12) and resets turnsLeft to 2
+    const entryA = caster.shieldTimers!.find((t) => t.sourceId === 'spell_a')!;
+    entryA.turnsLeft = 1;
+    addShieldToUnit(caster, 12, 2, 'spell_a', 'Spell A');
+    expect(caster.shield).toBe(37); // 15 permanent + 10 (B) + 12 (A)
+    expect(caster.shieldTimers?.find((t) => t.sourceId === 'spell_a')).toEqual({
+      sourceId: 'spell_a',
+      label: 'Spell A',
+      amount: 12,
+      turnsLeft: 2,
+    });
+
+    // Damage absorbs soonest-expiring timed shield first (Source B: 1t, then A: 2t, then permanent)
+    const events: Parameters<typeof applyDamageToUnit>[3] = [];
+    applyDamageToUnit(caster, 14, 'earth', events);
+    expect(caster.shield).toBe(23); // 10 from B + 4 from A
+    expect(caster.shieldTimers).toEqual([
+      { sourceId: 'elite_bulwark', label: 'Bulwark', amount: 15, turnsLeft: undefined },
+      { sourceId: 'spell_a', label: 'Spell A', amount: 8, turnsLeft: 2 },
+    ]);
+
+    // Expiring remaining timed shield leaves the 15 permanent shield intact and synced
+    endTurn(state); // caster ends turn (A: 2 -> 1)
+    expect(caster.shield).toBe(23);
+    state.activeIndex = state.turnOrder.indexOf(caster.id);
+    endTurn(state); // caster ends turn (A: 1 -> 0, expires)
+    expect(caster.shield).toBe(15);
+    expect(caster.shieldTimers).toEqual([
+      { sourceId: 'elite_bulwark', label: 'Bulwark', amount: 15, turnsLeft: undefined },
+    ]);
   });
 });

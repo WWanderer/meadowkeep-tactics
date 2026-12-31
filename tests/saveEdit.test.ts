@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MATERIAL_ORDER } from '../src/data/items.ts';
 import { SPELLS } from '../src/data/spells.ts';
 import {
@@ -9,6 +9,7 @@ import {
   createInitialSave,
   grantAllMaterials,
   grantGold,
+  loadSave,
   resetAllMaterials,
   resetGold,
   setAllHeroesLevel,
@@ -128,5 +129,33 @@ describe('dev save edit helpers', () => {
     resetGold(save);
     expect(save.gold).toBe(0);
     expect(save.materials[MATERIAL_ORDER[0]]).toBe(0);
+  });
+
+  it('preserves party size < 4 on loadSave and only falls back to 1 hero if empty', () => {
+    const save = createInitialSave();
+    const firstTwo = save.roster!.slice(0, 2);
+    save.activePartyIds = firstTwo.map((h) => h.id);
+    save.party = firstTwo;
+
+    const storage = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => { storage.set(k, v); },
+    });
+    try {
+      storage.set('meadowkeep_tactics_save_v1', JSON.stringify(save));
+      const loaded = loadSave();
+      expect(loaded.activePartyIds).toEqual(firstTwo.map((h) => h.id));
+      expect(loaded.party).toHaveLength(2);
+
+      // Empty activePartyIds after filtering falls back to 1 hero (not 4)
+      save.activePartyIds = ['nonexistent_hero'];
+      storage.set('meadowkeep_tactics_save_v1', JSON.stringify(save));
+      const fallbackLoaded = loadSave();
+      expect(fallbackLoaded.activePartyIds).toEqual([save.roster![0].id]);
+      expect(fallbackLoaded.party).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

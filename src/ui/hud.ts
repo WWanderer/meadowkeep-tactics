@@ -134,12 +134,46 @@ export interface HudCallbacks {
 }
 
 const SLOTS: GearSlot[] = ['weapon', 'hat', 'cloak', 'trinket'];
+const SHEET_TABS = ['gear', 'stats', 'spells', 'forge', 'roster'] as const;
+const ROSTER_JUMP_TABS = ['gear', 'stats', 'spells'] as const;
+const SPELL_EL_FILTERS = ['all', 'fire', 'water', 'earth', 'wind', 'light', 'dark', 'neutral'] as const;
+const BAG_COUNTS = [1, 2, 3, 4] as const;
+const BAG_HPS = [100, 1000, 5000, 10000] as const;
+const BAG_RES = [0, 25, 50] as const;
+const FORGE_RECIPE_SORTS = ['set', 'name', 'rarity', 'gold'] as const;
+const FORGE_INV_TABS = ['all', 'gear', 'resources'] as const;
+const FORGE_INV_SORTS = ['rarity', 'name', 'slot'] as const;
+const INVEST_STATS = ['vit', 'guile', 'tackle', 'flee', ...ELEMENT_ORDER] as const;
+
+function mustEl(id: string): HTMLElement {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`Missing required HUD element #${id}`);
+  return el;
+}
+
+function isOneOf<T extends string | number>(val: unknown, list: readonly T[]): val is T {
+  return list.some((item) => item === val);
+}
+
+function parseElemFilter(val: string): 'all' | ElementId | 'guile' {
+  if (val === 'all' || val === 'guile') return val;
+  return ELEMENT_ORDER.find((e) => e === val) ?? 'all';
+}
+
+function parseMaterialId(key: string): MaterialId | null {
+  return MATERIAL_ORDER.find((m) => m === key) ?? null;
+}
+
+function parseSetFilter(val: string): 'all' | SetId {
+  if (val === 'all') return 'all';
+  return Object.values(ITEM_SETS).find((s) => s.id === val)?.id ?? 'all';
+}
 
 export class HudView {
-  private topEl = document.getElementById('hud-top')!;
-  private bottomEl = document.getElementById('hud-bottom')!;
-  private toastEl = document.getElementById('hud-toast')!;
-  private modalEl = document.getElementById('modal-root')!;
+  private topEl = mustEl('hud-top');
+  private bottomEl = mustEl('hud-bottom');
+  private toastEl = mustEl('hud-toast');
+  private modalEl = mustEl('modal-root');
   private toastTimer: number | null = null;
   private bannerTimer: number | null = null;
   private audioOpen = false;
@@ -201,59 +235,15 @@ export class HudView {
     }, 2400);
   }
 
-  public renderTop(
-    mode: 'hub' | 'combat',
-    save: SaveState,
-    hubMap: HubMap,
-    combat: CombatState | null,
-    blessings: Blessing[],
-    zoom = 1.5,
-    creatureMode = false,
-  ): void {
-    const arenaLabel =
-      combat?.archetype && combat.archetype in ARENA_LABELS
-        ? ` · ${ARENA_LABELS[combat.archetype as keyof typeof ARENA_LABELS]}`
-        : '';
-    const locationText =
-      mode === 'hub'
-        ? `📍 ${hubMap.name}`
-        : `🏰 Layer ${combat!.roomIndex + 1}/${combat!.totalRooms}: ${combat!.roomName}${arenaLabel}`;
-
-    const blessingHtml = blessings
-      .map((b) => `<span class="pill blessing" title="${escapeAttr(b.description)}">${b.icon} ${escapeHtml(b.name)}</span>`)
-      .join('');
-
-    const questReadyCount = save.quests.filter((q) => q.completed && !q.turnedIn).length;
-    const questBadge = questReadyCount > 0 ? ` (${questReadyCount}!)` : '';
-    const audioIcon = save.muted && save.musicMuted ? '🔇' : '🔊';
-
-    const audioPopover = this.audioOpen
-      ? `
-        <div class="audio-popover" id="audio-popover">
-          <div class="audio-row">
-            <div class="audio-row-head">
-              <span>Music</span>
-              <button id="btn-music-mute">${save.musicMuted ? 'Muted' : 'On'}</button>
-            </div>
-            <input id="rng-music" type="range" min="0" max="1" step="0.05" value="${save.musicVolume}" />
-          </div>
-          <div class="audio-row">
-            <div class="audio-row-head">
-              <span>SFX</span>
-              <button id="btn-sfx-mute">${save.muted ? 'Muted' : 'On'}</button>
-            </div>
-            <input id="rng-sfx" type="range" min="0" max="1" step="0.05" value="${save.sfxVolume}" />
-          </div>
-        </div>
-      `
-      : '';
-
+  private buildBossMechanicHudHtml(mode: 'hub' | 'combat', combat: CombatState | null): string {
     const bossObj =
       mode === 'combat' && combat
         ? combat.units.find((u) => u.alive && u.isBoss && u.bossMechanic)
         : undefined;
-    const bossObjText = bossObj ? getBossMechanicObjective(bossObj) : null;
-    const bossDetails = bossObj ? getBossMechanicDetails(bossObj) : null;
+    if (!bossObj) return '';
+    const bossObjText = getBossMechanicObjective(bossObj);
+    if (!bossObjText) return '';
+    const bossDetails = getBossMechanicDetails(bossObj);
     const bossTooltipHtml = bossDetails
       ? `<div class="boss-mech-tooltip">
           <div class="bmt-head">
@@ -265,15 +255,80 @@ export class HudView {
           <div class="bmt-reward">${escapeHtml(bossDetails.reward)}</div>
         </div>`
       : '';
-    const bossObjHtml = bossObjText
-      ? `<span class="pill boss-obj-chip ${bossObj?.bossMechanic?.invulnerable ? 'invuln' : ''}">🛡️ ${escapeHtml(bossObjText)}${bossTooltipHtml}</span>`
-      : '';
+    return `<span class="pill boss-obj-chip ${bossObj.bossMechanic?.invulnerable ? 'invuln' : ''}">🛡️ ${escapeHtml(bossObjText)}${bossTooltipHtml}</span>`;
+  }
 
+  private buildAudioPopoverHtml(save: SaveState): string {
+    if (!this.audioOpen) return '';
+    return `
+      <div class="audio-popover" id="audio-popover">
+        <div class="audio-row">
+          <div class="audio-row-head">
+            <span>Music</span>
+            <button id="btn-music-mute">${save.musicMuted ? 'Muted' : 'On'}</button>
+          </div>
+          <input id="rng-music" type="range" min="0" max="1" step="0.05" value="${save.musicVolume}" />
+        </div>
+        <div class="audio-row">
+          <div class="audio-row-head">
+            <span>SFX</span>
+            <button id="btn-sfx-mute">${save.muted ? 'Muted' : 'On'}</button>
+          </div>
+          <input id="rng-sfx" type="range" min="0" max="1" step="0.05" value="${save.sfxVolume}" />
+        </div>
+      </div>
+    `;
+  }
+
+  private formatLocationText(mode: 'hub' | 'combat', hubMap: HubMap, combat: CombatState | null): string {
+    if (mode === 'hub' || !combat) return `📍 ${hubMap.name}`;
+    const arenaEntry = combat.archetype
+      ? Object.entries(ARENA_LABELS).find(([k]) => k === combat.archetype)
+      : undefined;
+    const arenaLabel = arenaEntry ? ` · ${arenaEntry[1]}` : '';
+    return `🏰 Layer ${combat.roomIndex + 1}/${combat.totalRooms}: ${combat.roomName}${arenaLabel}`;
+  }
+
+  private buildModeActionHtml(mode: 'hub' | 'combat', combat: CombatState | null): string {
+    if (mode !== 'combat') {
+      return `${import.meta.env.DEV ? '<button id="btn-dev-save" title="Dev Save Editor">DEV</button>' : ''}<button id="btn-reset">Reset</button>`;
+    }
+    return combat?.isTraining
+      ? '<button id="btn-training-reset">Reset</button><button id="btn-training-leave" class="danger">Leave Training</button>'
+      : '<button id="btn-retreat" class="danger">Retreat</button>';
+  }
+
+  private buildTopRightButtonsHtml(mode: 'hub' | 'combat', save: SaveState, combat: CombatState | null, creatureMode: boolean): string {
+    const questReadyCount = save.quests.filter((q) => q.completed && !q.turnedIn).length;
+    const questBadge = questReadyCount > 0 ? ` (${questReadyCount}!)` : '';
+    const audioIcon = save.muted && save.musicMuted ? '🔇' : '🔊';
+    const creatureBtn = mode === 'combat' ? `<button id="btn-creatures" class="${creatureMode ? 'primary' : ''}" title="Toggle Creature Mode (C)">🐾 Creatures</button>` : '';
+    const mapBtn = mode === 'combat' && !combat?.isTraining ? '<button id="btn-map">🗺️ Map</button>' : '';
+    return `
+      ${creatureBtn}${mapBtn}
+      <button id="btn-party">🛡️ Party & Gear</button>
+      <button id="btn-quests">📜 Quests${questBadge}</button>
+      <div class="audio-wrap"><button id="btn-audio">${audioIcon} Audio</button>${this.buildAudioPopoverHtml(save)}</div>
+      ${this.buildModeActionHtml(mode, combat)}
+    `;
+  }
+
+  public renderTop(
+    mode: 'hub' | 'combat',
+    save: SaveState,
+    hubMap: HubMap,
+    combat: CombatState | null,
+    blessings: Blessing[],
+    zoom = 1.5,
+    creatureMode = false,
+  ): void {
+    const locationText = this.formatLocationText(mode, hubMap, combat);
+    const blessingHtml = blessings.map((b) => `<span class="pill blessing" title="${escapeAttr(b.description)}">${b.icon} ${escapeHtml(b.name)}</span>`).join('');
     this.topEl.innerHTML = `
       <div class="top-group">
         <span class="pill">${escapeHtml(locationText)}</span>
         <span class="pill gold">🪙 ${save.gold}</span>
-        ${bossObjHtml}
+        ${this.buildBossMechanicHudHtml(mode, combat)}
         ${blessingHtml}
       </div>
       <div class="top-group">
@@ -282,21 +337,7 @@ export class HudView {
           <button id="btn-zoom-reset">${Math.round(zoom * 100)}%</button>
           <button id="btn-zoom-in">+</button>
         </div>
-        ${mode === 'combat' ? `<button id="btn-creatures" class="${creatureMode ? 'primary' : ''}" title="Toggle Creature Mode (C)">🐾 Creatures</button>` : ''}
-        ${mode === 'combat' && !combat?.isTraining ? '<button id="btn-map">🗺️ Map</button>' : ''}
-        <button id="btn-party">🛡️ Party & Gear</button>
-        <button id="btn-quests">📜 Quests${questBadge}</button>
-        <div class="audio-wrap">
-          <button id="btn-audio">${audioIcon} Audio</button>
-          ${audioPopover}
-        </div>
-        ${
-          mode === 'combat'
-            ? combat?.isTraining
-              ? '<button id="btn-training-reset">Reset</button><button id="btn-training-leave" class="danger">Leave Training</button>'
-              : '<button id="btn-retreat" class="danger">Retreat</button>'
-            : `${import.meta.env.DEV ? '<button id="btn-dev-save" title="Dev Save Editor">DEV</button>' : ''}<button id="btn-reset">Reset</button>`
-        }
+        ${this.buildTopRightButtonsHtml(mode, save, combat, creatureMode)}
       </div>
     `;
 
@@ -314,10 +355,10 @@ export class HudView {
     this.topEl.querySelector('#btn-music-mute')?.addEventListener('click', () => this.cb.onToggleMusicMute());
     this.topEl.querySelector('#btn-sfx-mute')?.addEventListener('click', () => this.cb.onToggleMute());
     this.topEl.querySelector<HTMLInputElement>('#rng-music')?.addEventListener('input', (e) => {
-      this.cb.onSetMusicVolume(Number((e.target as HTMLInputElement).value));
+      if (e.target instanceof HTMLInputElement) this.cb.onSetMusicVolume(Number(e.target.value));
     });
     this.topEl.querySelector<HTMLInputElement>('#rng-sfx')?.addEventListener('input', (e) => {
-      this.cb.onSetSfxVolume(Number((e.target as HTMLInputElement).value));
+      if (e.target instanceof HTMLInputElement) this.cb.onSetSfxVolume(Number(e.target.value));
     });
     this.topEl.querySelector('#btn-dev-save')?.addEventListener('click', () => this.cb.onOpenDevSave?.());
     this.topEl.querySelector('#btn-reset')?.addEventListener('click', () => {
@@ -416,18 +457,66 @@ export class HudView {
     }
   }
 
-  public setInspectUnit(unit: CombatUnit | null, tileInfo?: TileInspectInfo | null): void {
+  private buildInspectUnitChips(unit: CombatUnit): string {
+    const bPassive = getBerserkerPassive(unit);
+    const passiveChip = bPassive.dmgBonusPct > 0
+      ? `<span class="hc-chip" style="border-color:#dc2626;color:#fca5a5">🩸 +${Math.round(bPassive.dmgBonusPct * 100)}% DMG · +${Math.round(bPassive.dmgReductionPct * 100)}% Res</span>`
+      : '';
+    const auraName = !unit.activeAura ? '' : unit.activeAura.kind === 'protection' ? 'Protection' : unit.activeAura.kind === 'dread' ? 'Dread' : 'Sanctuary';
+    const auraChip = unit.activeAura
+      ? `<span class="hc-chip buff" style="border-color:#eab308">✨ ${auraName} Aura (${unit.activeAura.turnsLeft}t)</span>`
+      : '';
+    const shields = (unit.shieldTimers ?? []).map(
+      (sh) => `<span class="hc-chip" style="border-color:#38bdf8;color:#bae6fd">🛡 ${escapeHtml(sh.label)}: ${sh.amount}${sh.turnsLeft !== undefined ? ` (${sh.turnsLeft}t)` : ''}</span>`,
+    );
+    const statuses = unit.statuses.map(
+      (st) => `<span class="hc-chip" style="border-color:${st.element ? ELEMENTS[st.element].color : '#94a3b8'}">${escapeHtml(statusLabel(st.kind, st.value, st.element))} (${st.turnsLeft}t)</span>`,
+    );
+    const buffs = unit.buffs.map(
+      (bf) => `<span class="hc-chip buff">${escapeHtml(buffLabel(bf.stat, bf.amount))} (${bf.turnsLeft}t)</span>`,
+    );
+    return [passiveChip, auraChip, ...shields, ...statuses, ...buffs].filter(Boolean).join('');
+  }
+
+  private buildInspectRoleBadge(unit: CombatUnit): string {
+    if (unit.isBoss) return ` <span class="hc-badge boss">👑 P${unit.bossPhase ?? 1}</span>`;
+    if (unit.name.startsWith('Elite ')) return ' <span class="hc-badge elite">Elite</span>';
+    return '';
+  }
+
+  private buildInspectResGrid(unit: CombatUnit, isPlayer: boolean): string {
+    return ELEMENT_ORDER.map((elId) => {
+      const val = getEffectiveRes(unit, elId);
+      let cls = 'hc-res-val';
+      let display = `${val}%`;
+      if (val < 0) cls += ' weak';
+      else if (val === 0) cls += ' zero';
+      else if (isPlayer && val >= PLAYER_RES_CAP) cls += ' capped';
+      else if (!isPlayer && val >= 100) {
+        cls += ' immune';
+        display = 'IMM';
+      } else if (!isPlayer && val >= 50) cls += ' high';
+      return `<div class="hc-res-cell"><span>${ELEMENTS[elId].icon}</span><strong class="${cls}">${display}</strong></div>`;
+    }).join('');
+  }
+
+  private ensureInspectPill(): HTMLElement {
     let el = document.getElementById('unit-inspect-pill');
-    if (!unit && !tileInfo) {
-      el?.remove();
-      return;
-    }
     if (!el) {
       el = document.createElement('div');
       el.id = 'unit-inspect-pill';
       el.className = 'hover-card';
       document.getElementById('app')?.appendChild(el);
     }
+    return el;
+  }
+
+  public setInspectUnit(unit: CombatUnit | null, tileInfo?: TileInspectInfo | null): void {
+    if (!unit && !tileInfo) {
+      document.getElementById('unit-inspect-pill')?.remove();
+      return;
+    }
+    const el = this.ensureInspectPill();
     if (!unit && tileInfo) {
       el.innerHTML = `
         <div class="hc-head">
@@ -441,48 +530,11 @@ export class HudView {
     if (!unit) return;
     const isPlayer = unit.team === 'player';
     const dotColor = isPlayer ? '#16a34a' : '#dc2626';
-    const roleBadge = unit.isBoss
-      ? ` <span class="hc-badge boss">👑 P${unit.bossPhase ?? 1}</span>`
-      : unit.name.startsWith('Elite ')
-        ? ` <span class="hc-badge elite">Elite</span>`
-        : '';
+    const roleBadge = this.buildInspectRoleBadge(unit);
     const heavyTag = isHeavyLocker(unit) ? ' <span title="Heavy Locker">🔒</span>' : '';
     const shieldHtml = unit.shield > 0 ? `<span class="hc-shield">🛡 ${unit.shield}</span>` : '';
-
-    const resGrid = ELEMENT_ORDER.map((elId) => {
-      const val = getEffectiveRes(unit, elId);
-      let cls = 'hc-res-val';
-      let display = `${val}%`;
-      if (val < 0) cls += ' weak';
-      else if (val === 0) cls += ' zero';
-      else if (isPlayer && val >= PLAYER_RES_CAP) cls += ' capped';
-      else if (!isPlayer && val >= 100) {
-        cls += ' immune';
-        display = 'IMM';
-      } else if (!isPlayer && val >= 50) cls += ' high';
-      return `<div class="hc-res-cell"><span>${ELEMENTS[elId].icon}</span><strong class="${cls}">${display}</strong></div>`;
-    }).join('');
-
-    const bPassive = getBerserkerPassive(unit);
-    const passiveChip = bPassive.dmgBonusPct > 0
-      ? `<span class="hc-chip" style="border-color:#dc2626;color:#fca5a5">🩸 +${Math.round(bPassive.dmgBonusPct * 100)}% DMG · +${Math.round(bPassive.dmgReductionPct * 100)}% Res</span>`
-      : '';
-    const auraChip = unit.activeAura
-      ? `<span class="hc-chip buff" style="border-color:#eab308">✨ ${unit.activeAura.kind === 'protection' ? 'Protection' : unit.activeAura.kind === 'dread' ? 'Dread' : 'Sanctuary'} Aura (${unit.activeAura.turnsLeft}t)</span>`
-      : '';
-
-    const statusChips = [
-      passiveChip,
-      auraChip,
-      ...unit.statuses.map(
-        (st) =>
-          `<span class="hc-chip" style="border-color:${st.element ? ELEMENTS[st.element].color : '#94a3b8'}">${escapeHtml(statusLabel(st.kind, st.value, st.element))} (${st.turnsLeft}t)</span>`,
-      ),
-      ...unit.buffs.map(
-        (bf) =>
-          `<span class="hc-chip buff">${escapeHtml(buffLabel(bf.stat, bf.amount))} (${bf.turnsLeft}t)</span>`,
-      ),
-    ].join('');
+    const resGrid = this.buildInspectResGrid(unit, isPlayer);
+    const statusChips = this.buildInspectUnitChips(unit);
 
     const enemySpellsHtml = !isPlayer
       ? `<div class="hc-section">Spells</div><div class="hc-spells">${unit.spellIds
@@ -557,6 +609,81 @@ export class HudView {
     });
   }
 
+  private buildSpellSlotHtml(
+    active: CombatUnit,
+    sid: string | undefined,
+    idx: number,
+    selectedSpellId: string | null,
+    isPlayerTurn: boolean,
+  ): string {
+    const hk = idx < 10 ? `${(idx + 1) % 10}` : `⇧${(idx - 9) % 10}`;
+    if (!sid) return `<div class="spell-slot empty-slot" data-slot-idx="${idx}"></div>`;
+    const rank = active.spellRanks?.[sid] ?? 1;
+    const s = getScaledSpell(sid, rank);
+    if (!s) return `<div class="spell-slot empty-slot" data-slot-idx="${idx}"></div>`;
+    const cd = active.cooldowns[sid] ?? 0;
+    const casts = active.castsThisTurn[sid] ?? 0;
+    const disabled = !isPlayerTurn || active.ap < s.apCost || cd > 0 || casts >= s.maxCastsPerTurn;
+    const sel = selectedSpellId === sid ? 'selected' : '';
+    const elMeta = s.element === 'neutral' ? NEUTRAL_META : ELEMENTS[s.element];
+    const { icon } = getSpellVisual(s.id, s.element, s.effects);
+    const overlayText =
+      cd > 0 ? `CD${cd}` : casts >= s.maxCastsPerTurn ? 'MAX' : active.ap < s.apCost ? `${s.apCost}` : '';
+    return `
+      <button class="spell-slot ${sel}" draggable="true" data-slot-idx="${idx}" data-spell="${sid}" aria-label="${escapeAttr(s.name)}" style="--spell-accent:${elMeta.color}" ${disabled ? 'disabled' : ''}>
+        <span class="spell-icon">${icon}</span>
+        ${overlayText ? `<div class="cd-overlay">${overlayText}</div>` : ''}
+        ${buildDofusSpellTooltip(s, rank, hk, active, icon, elMeta.color)}
+      </button>
+    `;
+  }
+
+  private getOrderedUnlockedSpellIds(active: CombatUnit | undefined, heroRef?: Hero): string[] {
+    if (!active || active.team !== 'player') return [];
+    const unlocked = active.spellIds.filter((sid) => {
+      const sp = SPELLS[sid];
+      return sp ? active.level >= sp.unlockLevel : false;
+    });
+    const custom = heroRef?.spellBarOrder ?? [];
+    if (!custom.length) return unlocked;
+    const set = new Set(unlocked);
+    const out = custom.filter((id) => set.has(id));
+    for (const id of unlocked) if (!out.includes(id)) out.push(id);
+    return out;
+  }
+
+  private buildActiveHeroStatusBadges(active: CombatUnit | undefined): string {
+    const bPassive = active ? getBerserkerPassive(active) : { dmgBonusPct: 0, dmgReductionPct: 0 };
+    const passiveBadge = bPassive.dmgBonusPct > 0
+      ? `<span class="res-chip" style="color:#fca5a5;border-color:#dc2626;">🩸 +${Math.round(bPassive.dmgBonusPct * 100)}% / -${Math.round(bPassive.dmgReductionPct * 100)}%</span>`
+      : '';
+    const aura = active?.activeAura;
+    const auraLabel = !aura ? '' : aura.kind === 'protection' ? 'Prot' : aura.kind === 'dread' ? 'Dread' : 'Sanc';
+    const auraBadge = aura ? `<span class="res-chip" style="color:#fde047;border-color:#eab308;">✨ ${auraLabel} ${aura.turnsLeft}t</span>` : '';
+    return `${passiveBadge}${auraBadge}`;
+  }
+
+  private buildActiveHeroMiniHtml(active: CombatUnit | undefined, round: number): string {
+    return `
+      <div class="dock-card active-hero">
+        <canvas class="hero-portrait" id="active-unit-portrait" width="44" height="44"></canvas>
+        <div class="hero-stats-mini">
+          <div class="hero-name-row"><span>${escapeHtml(active?.name ?? '')}</span><span class="muted">Rd ${round}</span></div>
+          <div class="resource-row">
+            <span class="res-chip hp">❤ ${active?.hp ?? 0}/${active?.maxHp ?? 0}</span>
+            ${active && active.shield > 0 ? `<span class="res-chip shield">🛡 ${active.shield}</span>` : ''}
+          </div>
+          <div class="resource-row">
+            <span class="res-chip ap">⚡ ${active?.ap ?? 0}</span>
+            <span class="res-chip mp">🥾 ${active?.mp ?? 0}</span>
+            <span class="res-chip guile">🎭 ${active ? getEffectiveGuile(active) : 0}</span>
+            ${this.buildActiveHeroStatusBadges(active)}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   public renderCombatBottom(
     combat: CombatState,
     selectedSpellId: string | null,
@@ -564,107 +691,32 @@ export class HudView {
     heroRef?: Hero,
   ): void {
     if (combat.phase === 'prep') {
-      this.bottomEl.innerHTML = `
-        <div class="hub-hint-bar">
-          <span><strong>Placement Phase:</strong> Click a hero, then click any blue tile to reposition or swap.</span>
-          <button id="btn-ready" class="primary">Start Fight (Space)</button>
-        </div>
-      `;
+      this.bottomEl.innerHTML = `<div class="hub-hint-bar"><span><strong>Placement Phase:</strong> Click a hero, then click any blue tile to reposition or swap.</span><button id="btn-ready" class="primary">Start Fight (Space)</button></div>`;
       this.bottomEl.querySelector('#btn-ready')?.addEventListener('click', () => this.cb.onReadyCombat());
       return;
     }
 
     const active = getActiveUnit(combat);
     const isPlayerTurn = Boolean(active && active.team === 'player' && !isEnemyActing && combat.phase === 'active');
-
     const timelineHtml = combat.turnOrder
       .map((id, idx) => {
         const u = combat.units.find((x) => x.id === id);
         if (!u || !u.alive) return '';
         const cls = ['tl-unit', u.team === 'enemy' ? 'enemy' : '', idx === combat.activeIndex ? 'active' : ''].join(' ');
-        const initial = u.name.charAt(0).toUpperCase();
         const textCol = isLightColor(u.color) ? '#2c2419' : '#ffffff';
-        return `<div class="${cls}" data-unit-id="${u.id}" style="background:${u.color};color:${textCol}" title="${escapeAttr(u.name)} Lv.${u.level} (${u.hp}/${u.maxHp} HP)">${initial}</div>`;
-      })
-      .join('');
+        return `<div class="${cls}" data-unit-id="${u.id}" style="background:${u.color};color:${textCol}" title="${escapeAttr(u.name)} Lv.${u.level} (${u.hp}/${u.maxHp} HP)">${u.name.charAt(0).toUpperCase()}</div>`;
+      }).join('');
 
-    const orderedUnlockedIds = (() => {
-      if (!active || active.team !== 'player') return [] as string[];
-      const unlocked = active.spellIds.filter((sid) => {
-        const sp = SPELLS[sid];
-        return sp ? active.level >= sp.unlockLevel : false;
-      });
-      const custom = heroRef?.spellBarOrder ?? [];
-      if (!custom.length) return unlocked;
-      const set = new Set(unlocked);
-      const out = custom.filter((id) => set.has(id));
-      for (const id of unlocked) {
-        if (!out.includes(id)) out.push(id);
-      }
-      return out;
-    })();
-
+    const orderedUnlockedIds = this.getOrderedUnlockedSpellIds(active, heroRef);
     const spellsHtml =
       active && active.team === 'player'
-        ? Array.from({ length: 20 }, (_, idx) => {
-            const sid = orderedUnlockedIds[idx];
-            const hk = idx < 10 ? `${(idx + 1) % 10}` : `⇧${(idx - 9) % 10}`;
-            if (!sid) {
-              return `<div class="spell-slot empty-slot" data-slot-idx="${idx}"></div>`;
-            }
-            const rank = active.spellRanks?.[sid] ?? 1;
-            const s = getScaledSpell(sid, rank);
-            if (!s) return `<div class="spell-slot empty-slot" data-slot-idx="${idx}"></div>`;
-            const cd = active.cooldowns[sid] ?? 0;
-            const casts = active.castsThisTurn[sid] ?? 0;
-            const disabled = !isPlayerTurn || active.ap < s.apCost || cd > 0 || casts >= s.maxCastsPerTurn;
-            const sel = selectedSpellId === sid ? 'selected' : '';
-            const elMeta = s.element === 'neutral' ? NEUTRAL_META : ELEMENTS[s.element];
-            const { icon } = getSpellVisual(s.id, s.element, s.effects);
-            const overlayText =
-              cd > 0 ? `CD${cd}` : casts >= s.maxCastsPerTurn ? 'MAX' : active.ap < s.apCost ? `${s.apCost}` : '';
-            return `
-              <button class="spell-slot ${sel}" draggable="true" data-slot-idx="${idx}" data-spell="${sid}" aria-label="${escapeAttr(s.name)}" style="--spell-accent:${elMeta.color}" ${disabled ? 'disabled' : ''}>
-                <span class="spell-icon">${icon}</span>
-                ${overlayText ? `<div class="cd-overlay">${overlayText}</div>` : ''}
-                ${buildDofusSpellTooltip(s, rank, hk, active, icon, elMeta.color)}
-              </button>
-            `;
-          }).join('')
+        ? Array.from({ length: 20 }, (_, idx) => this.buildSpellSlotHtml(active, orderedUnlockedIds[idx], idx, selectedSpellId, isPlayerTurn)).join('')
         : `<div class="muted" style="padding: 16px; grid-column: 1 / -1;">${isEnemyActing ? 'Enemy taking turn...' : 'Waiting...'}</div>`;
-
-    const bPassive = active ? getBerserkerPassive(active) : { dmgBonusPct: 0, dmgReductionPct: 0 };
-    const passiveBadge = bPassive.dmgBonusPct > 0
-      ? `<span class="res-chip" style="color:#fca5a5;border-color:#dc2626;">🩸 +${Math.round(bPassive.dmgBonusPct * 100)}% / -${Math.round(bPassive.dmgReductionPct * 100)}%</span>`
-      : '';
-    const auraBadge = active?.activeAura
-      ? `<span class="res-chip" style="color:#fde047;border-color:#eab308;">✨ ${active.activeAura.kind === 'protection' ? 'Prot' : active.activeAura.kind === 'dread' ? 'Dread' : 'Sanc'} ${active.activeAura.turnsLeft}t</span>`
-      : '';
 
     this.bottomEl.innerHTML = `
       <div class="combat-bar">
-        <div class="dock-card active-hero">
-          <canvas class="hero-portrait" id="active-unit-portrait" width="44" height="44"></canvas>
-          <div class="hero-stats-mini">
-            <div class="hero-name-row">
-              <span>${escapeHtml(active?.name ?? '')}</span>
-              <span class="muted">Rd ${combat.round}</span>
-            </div>
-            <div class="resource-row">
-              <span class="res-chip hp">❤ ${active?.hp ?? 0}/${active?.maxHp ?? 0}</span>
-              ${active && active.shield > 0 ? `<span class="res-chip shield">🛡 ${active.shield}</span>` : ''}
-            </div>
-            <div class="resource-row">
-              <span class="res-chip ap">⚡ ${active?.ap ?? 0}</span>
-              <span class="res-chip mp">🥾 ${active?.mp ?? 0}</span>
-              <span class="res-chip guile">🎭 ${active ? getEffectiveGuile(active) : 0}</span>
-              ${passiveBadge}${auraBadge}
-            </div>
-          </div>
-        </div>
-
+        ${this.buildActiveHeroMiniHtml(active, combat.round)}
         <div class="dock-card spell-dock spell-dock-2x10">${spellsHtml}</div>
-
         <div class="dock-card turn-controls">
           <div class="timeline">${timelineHtml}</div>
           <button id="btn-end-turn" class="primary" ${!isPlayerTurn ? 'disabled' : ''}>End Turn (Space)</button>
@@ -680,7 +732,8 @@ export class HudView {
     let dragSpellId: string | null = null;
     this.bottomEl.querySelectorAll<HTMLButtonElement>('.spell-slot[data-spell]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const sid = btn.dataset.spell!;
+        const sid = btn.dataset.spell;
+        if (!sid) return;
         this.cb.onSelectSpell(selectedSpellId === sid ? null : sid);
       });
       btn.addEventListener('dragstart', (e) => {
@@ -849,19 +902,22 @@ export class HudView {
       `);
       this.modalEl.querySelectorAll<HTMLButtonElement>('.tr-count-btn').forEach((b) => {
         b.addEventListener('click', () => {
-          cfg.bagCount = Number(b.dataset.count) as TrainingConfig['bagCount'];
+          const v = Number(b.dataset.count);
+          if (isOneOf(v, BAG_COUNTS)) cfg.bagCount = v;
           render();
         });
       });
       this.modalEl.querySelectorAll<HTMLButtonElement>('.tr-hp-btn').forEach((b) => {
         b.addEventListener('click', () => {
-          cfg.bagHp = Number(b.dataset.hp) as TrainingConfig['bagHp'];
+          const v = Number(b.dataset.hp);
+          if (isOneOf(v, BAG_HPS)) cfg.bagHp = v;
           render();
         });
       });
       this.modalEl.querySelectorAll<HTMLButtonElement>('.tr-res-btn').forEach((b) => {
         b.addEventListener('click', () => {
-          cfg.bagResPct = Number(b.dataset.res) as TrainingConfig['bagResPct'];
+          const v = Number(b.dataset.res);
+          if (isOneOf(v, BAG_RES)) cfg.bagResPct = v;
           render();
         });
       });
@@ -945,13 +1001,15 @@ export class HudView {
     this.modalEl.querySelector('#m-close-2')?.addEventListener('click', () => this.cb.onCloseModal());
     this.modalEl.querySelectorAll<HTMLButtonElement>('.launch-dungeon-card').forEach((b) => {
       b.addEventListener('click', () => {
-        this.selectedDungeonId = b.dataset.dungeon as DungeonId;
+        const dId = DUNGEON_ORDER.find((id) => id === b.dataset.dungeon);
+        if (dId) this.selectedDungeonId = dId;
         this.openExpeditionLauncher(intro);
       });
     });
     this.modalEl.querySelectorAll<HTMLButtonElement>('.launch-diff-btn').forEach((b) => {
       b.addEventListener('click', () => {
-        this.selectedDifficulty = b.dataset.diff as DifficultyId;
+        const diff = DIFFICULTY_ORDER.find((id) => id === b.dataset.diff);
+        if (diff) this.selectedDifficulty = diff;
         this.openExpeditionLauncher(intro);
       });
     });
@@ -1032,8 +1090,10 @@ export class HudView {
 
     this.modalEl.querySelector('#m-close')?.addEventListener('click', () => this.cb.onCloseModal());
     this.modalEl.querySelector<HTMLSelectElement>('#shop-elem-filter')?.addEventListener('change', (e) => {
-      this.itemElemFilter = (e.target as HTMLSelectElement).value as 'all' | ElementId | 'guile';
-      this.openShopModal(npc, save);
+      if (e.target instanceof HTMLSelectElement) {
+        this.itemElemFilter = parseElemFilter(e.target.value);
+        this.openShopModal(npc, save);
+      }
     });
     this.modalEl.querySelectorAll<HTMLButtonElement>('.buy-btn').forEach((b) => {
       b.addEventListener('click', () => {
@@ -1089,45 +1149,26 @@ export class HudView {
     this.modalEl.querySelector('#m-close')?.addEventListener('click', () => this.cb.onCloseModal());
     this.modalEl.querySelectorAll<HTMLButtonElement>('.q-accept').forEach((b) => {
       b.addEventListener('click', () => {
-        this.cb.onAcceptQuest(b.dataset.id!);
+        const id = b.dataset.id;
+        if (!id) return;
+        this.cb.onAcceptQuest(id);
         this.openQuestModal(save, intro);
       });
     });
     this.modalEl.querySelectorAll<HTMLButtonElement>('.q-turnin').forEach((b) => {
       b.addEventListener('click', () => {
-        this.cb.onTurnInQuest(b.dataset.id!);
+        const id = b.dataset.id;
+        if (!id) return;
+        this.cb.onTurnInQuest(id);
         this.openQuestModal(save, intro);
       });
     });
   }
 
-  public openPartyModal(
-    save: SaveState,
-    initialTab?: 'gear' | 'stats' | 'spells' | 'forge' | 'roster',
-    inCombat = false,
-  ): void {
-    if (initialTab) this.selectedSheetTab = initialTab;
-    const roster = save.roster && save.roster.length > 0 ? save.roster : save.party;
-    const hero: Hero =
-      roster.find((h) => h.id === this.selectedPartyHeroId) ?? save.party[0] ?? roster[0];
-    if (!hero) return;
-    this.selectedPartyHeroId = hero.id;
-    const stats = getEffectiveStats(hero);
-    const setSummary = getActiveSetBonuses(hero);
-
-    const sheetTabs = `
-      <div class="sheet-tabs">
-        <button class="sheet-tab ${this.selectedSheetTab === 'gear' ? 'active' : ''}" data-sheet="gear">🛡️ Gear &amp; Sets</button>
-        <button class="sheet-tab ${this.selectedSheetTab === 'stats' ? 'active' : ''}" data-sheet="stats">📊 Stats</button>
-        <button class="sheet-tab ${this.selectedSheetTab === 'spells' ? 'active' : ''}" data-sheet="spells">✨ Spells</button>
-        <button class="sheet-tab ${this.selectedSheetTab === 'forge' ? 'active' : ''}" data-sheet="forge">⚒️ Forge</button>
-        <button class="sheet-tab ${this.selectedSheetTab === 'roster' ? 'active' : ''}" data-sheet="roster">🧭 Roster (${save.party.length}/4)</button>
-      </div>
-    `;
-
+  private buildPartyHeroTabsHtml(save: SaveState, hero: Hero): string {
     const activeIdsSet = new Set(save.party.map((h) => h.id));
     const tabHeroes = activeIdsSet.has(hero.id) ? save.party : [...save.party, hero];
-    const heroTabs = tabHeroes
+    return tabHeroes
       .map((h) => {
         const sp = getAvailableSpellPoints(h);
         const cp = getAvailableCharacteristicPoints(h);
@@ -1142,419 +1183,260 @@ export class HudView {
         return `<button class="tab-btn ${h.id === hero.id ? 'active' : ''}${isBench ? ' bench-tab' : ''}" data-hero="${h.id}">${escapeHtml(h.name)} (${h.classId})${benchTag}${badge}</button>`;
       })
       .join('');
+  }
 
-    let bodyHtml = '';
-
-    if (this.selectedSheetTab === 'stats') {
-      const availPts = getAvailableCharacteristicPoints(hero);
-      const totalPts = getTotalCharacteristicPoints(hero.level);
-      const spentPts = getSpentCharacteristicPoints(hero);
-      const alloc = hero.charPointsAlloc ?? { vit: 0, guile: 0, tackle: 0, flee: 0, elem: { earth: 0, wind: 0, fire: 0, water: 0, light: 0, dark: 0 } };
-
-      const elemRows = ELEMENT_ORDER.map((el) => {
-        const meta = ELEMENTS[el];
-        const inv = alloc.elem[el] ?? 0;
-        const nextCost = elemNextPointCost(inv);
-        const totalEl = stats.elem[el] ?? 0;
-        const can1 = !inCombat && availPts >= nextCost && inv < 300;
-        return `
-          <div class="item-row char-alloc-row">
-            <div style="display:flex;align-items:center;gap:8px;">
-              <span>${meta.icon}</span>
-              <div>
-                <strong>${meta.name}</strong>
-                <div class="muted" style="font-size:11px;">Invested: +${inv}% • Total: <strong>+${totalEl}%</strong></div>
-              </div>
-            </div>
-            <div style="display:flex;align-items:center;gap:4px;">
-              <span class="pill" style="font-size:10px;padding:1px 6px;">${inv >= 300 ? 'MAX' : `${nextCost}pt`}</span>
-              <button class="char-invest-btn" data-stat="${el}" data-amt="1" ${can1 ? '' : 'disabled'}>+1</button>
-              <button class="char-invest-btn" data-stat="${el}" data-amt="5" ${can1 ? '' : 'disabled'}>+5</button>
-              <button class="char-invest-btn primary" data-stat="${el}" data-amt="300" ${can1 ? '' : 'disabled'}>Max</button>
-            </div>
-          </div>
-        `;
-      }).join('');
-
-      const resSummary = ELEMENT_ORDER.map((el) => {
-        const raw = stats.res[el] ?? 0;
-        const capped = Math.min(PLAYER_RES_CAP, raw);
-        const isCap = raw >= PLAYER_RES_CAP;
-        return `<div class="char-res-pill">${ELEMENTS[el].icon} <strong>${capped}%</strong>${isCap ? ' <span class="cap-tag">MAX</span>' : ''}</div>`;
-      }).join('');
-
-      bodyHtml = `
-        <div class="tabs" style="flex-shrink:0;">${heroTabs}</div>
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;flex-shrink:0;">
-          <span><strong>${escapeHtml(hero.name)}</strong> Lv.${hero.level} • Points: <strong>${availPts}</strong> / ${totalPts} (${spentPts} spent • +15/lvl)</span>
-          <button id="btn-respec-chars" ${inCombat || spentPts <= 0 ? 'disabled' : ''}>${inCombat ? 'Respec (Town only)' : 'Reset Stats (Free)'}</button>
-        </div>
-        <div class="grid-2 modal-split">
-          <div class="subcard panel-col">
-            <h4>Elements (1:1 → 100%, 2:1 → 200%, 3:1 → 300%)</h4>
-            <div class="scroll-list">${elemRows}</div>
-          </div>
-          <div class="subcard panel-col">
-            <h4>Core &amp; Resistances</h4>
-            <div class="item-row char-alloc-row">
-              <div>
-                <strong>❤️ Vitality (+2 HP / 1pt)</strong>
-                <div class="muted" style="font-size:11px;">Invested: +${alloc.vit * 2} HP • Total Max HP: <strong>${stats.maxHp}</strong></div>
-              </div>
-              <div style="display:flex;gap:4px;">
-                <button class="char-invest-btn" data-stat="vit" data-amt="1" ${!inCombat && availPts >= 1 ? '' : 'disabled'}>+1</button>
-                <button class="char-invest-btn" data-stat="vit" data-amt="5" ${!inCombat && availPts >= 1 ? '' : 'disabled'}>+5</button>
-                <button class="char-invest-btn primary" data-stat="vit" data-amt="285" ${!inCombat && availPts >= 1 ? '' : 'disabled'}>Max</button>
-              </div>
-            </div>
-            <div class="item-row char-alloc-row">
-              <div>
-                <strong>🎭 Guile (+1 / 2pt)</strong>
-                <div class="muted" style="font-size:11px;">Invested: +${alloc.guile} • Total Guile: <strong>${stats.guile}</strong></div>
-              </div>
-              <div style="display:flex;gap:4px;">
-                <button class="char-invest-btn" data-stat="guile" data-amt="1" ${!inCombat && availPts >= 2 ? '' : 'disabled'}>+1</button>
-                <button class="char-invest-btn" data-stat="guile" data-amt="5" ${!inCombat && availPts >= 2 ? '' : 'disabled'}>+5</button>
-                <button class="char-invest-btn primary" data-stat="guile" data-amt="142" ${!inCombat && availPts >= 2 ? '' : 'disabled'}>Max</button>
-              </div>
-            </div>
-            <div class="item-row char-alloc-row">
-              <div>
-                <strong>🪝 Tackle (+1 / 2pt)</strong>
-                <div class="muted" style="font-size:11px;">Invested: +${alloc.tackle ?? 0} • Total Tackle: <strong>${stats.tackle ?? 0}</strong></div>
-              </div>
-              <div style="display:flex;gap:4px;">
-                <button class="char-invest-btn" data-stat="tackle" data-amt="1" ${!inCombat && availPts >= 2 ? '' : 'disabled'}>+1</button>
-                <button class="char-invest-btn" data-stat="tackle" data-amt="5" ${!inCombat && availPts >= 2 ? '' : 'disabled'}>+5</button>
-                <button class="char-invest-btn primary" data-stat="tackle" data-amt="142" ${!inCombat && availPts >= 2 ? '' : 'disabled'}>Max</button>
-              </div>
-            </div>
-            <div class="item-row char-alloc-row">
-              <div>
-                <strong>💨 Flee (+1 / 2pt)</strong>
-                <div class="muted" style="font-size:11px;">Invested: +${alloc.flee ?? 0} • Total Flee: <strong>${stats.flee ?? 0}</strong></div>
-              </div>
-              <div style="display:flex;gap:4px;">
-                <button class="char-invest-btn" data-stat="flee" data-amt="1" ${!inCombat && availPts >= 2 ? '' : 'disabled'}>+1</button>
-                <button class="char-invest-btn" data-stat="flee" data-amt="5" ${!inCombat && availPts >= 2 ? '' : 'disabled'}>+5</button>
-                <button class="char-invest-btn primary" data-stat="flee" data-amt="142" ${!inCombat && availPts >= 2 ? '' : 'disabled'}>Max</button>
-              </div>
-            </div>
-            <h4 style="margin-top:10px;">Elemental Resistances (Cap 50%)</h4>
-            <div class="char-res-grid">${resSummary}</div>
-            <div class="stat-grid" style="margin-top:10px;">
-              <div>⚡ AP: <strong>${stats.ap}</strong></div>
-              <div>🥾 MP: <strong>${stats.mp}</strong></div>
-              <div>🎯 Rng: <strong>+${stats.range}</strong></div>
-              <div>⏱ Init: <strong>${stats.initiative}</strong></div>
-            </div>
-          </div>
-        </div>
-      `;
-    } else if (this.selectedSheetTab === 'gear') {
-      const equippedHtml = SLOTS.map((slot) => {
-        const item = hero.equipment[slot];
-        if (!item) {
-          return `<div class="item-row"><span class="muted">${slot.toUpperCase()}: Empty</span></div>`;
-        }
-        const tpl = (() => {
-          try { return getTemplateById(item.templateId); } catch { return null; }
-        })();
-        const tip = tpl ? `Roll range: ${formatItemStatRanges(tpl.statRanges)}` : '';
-        const setTag = item.setId
-          ? `<span class="set-badge" style="border-color:${ITEM_SETS[item.setId].color};color:${ITEM_SETS[item.setId].color}">${escapeHtml(ITEM_SETS[item.setId].name)}</span>`
-          : '';
-        return `
-          <div class="item-row" title="${escapeAttr(tip)}">
-            <div>
-              <strong style="color:${rarityColor(item.rarity)}">${escapeHtml(item.name)}</strong> ${setTag}
-              <div class="muted">${slot.toUpperCase()} • ${formatItemStats(item.stats)}</div>
-            </div>
-            <button class="unequip-btn" data-slot="${slot}">Unequip</button>
-          </div>
-        `;
-      }).join('');
-
-      const setsHtml = setSummary.activeSets.length
-        ? setSummary.activeSets
-            .map(
-              (s) => `
-                <div class="set-bonus-box">
-                  <strong style="color:${s.set.color}">${escapeHtml(s.set.name)} (${s.count}/4)</strong>
-                  <div class="${s.has2 ? 'ing-ok' : 'muted'}">2pc: ${escapeHtml(s.set.bonus2.label)}</div>
-                  <div class="${s.has4 ? 'ing-ok' : 'muted'}">4pc: ${escapeHtml(s.set.bonus4.label)}</div>
-                </div>
-              `,
-            )
-            .join('')
-        : `<div class="muted">Equip 2 or 4 pieces of the same Set to unlock bonuses.</div>`;
-
-      const filteredInv = save.inventory
-        .map((item, i) => ({ item, i }))
-        .filter(({ item }) => itemMatchesElementFilter(item.stats, this.itemElemFilter));
-
-      const invHtml = filteredInv.length
-        ? filteredInv
-            .map(({ item, i }) => {
-              const dust = item.rarity === 'epic' ? 12 : item.rarity === 'rare' ? 5 : 2;
-              const tpl = (() => {
-                try { return getTemplateById(item.templateId); } catch { return null; }
-              })();
-              const tip = tpl ? `Roll range: ${formatItemStatRanges(tpl.statRanges)}` : '';
-              const setTag = item.setId
-                ? `<span class="set-badge" style="border-color:${ITEM_SETS[item.setId].color};color:${ITEM_SETS[item.setId].color}">${escapeHtml(ITEM_SETS[item.setId].name)}</span>`
-                : '';
-              return `
-                <div class="item-row" title="${escapeAttr(tip)}">
-                  <div>
-                    <strong style="color:${rarityColor(item.rarity)}">${escapeHtml(item.name)}</strong> ${setTag}
-                    <div class="muted">${item.slot.toUpperCase()} • ${formatItemStats(item.stats)}</div>
-                  </div>
-                  <div style="display:flex;gap:4px;">
-                    <button class="salvage-btn" data-idx="${i}" title="Salvage for ${dust} Forge Dust">✨${dust}</button>
-                    <button class="equip-btn primary" data-idx="${i}">Equip</button>
-                  </div>
-                </div>
-              `;
-            })
-            .join('')
-        : `<div class="muted">No matching gear in pack.</div>`;
-
-      const elemLine = ELEMENT_ORDER.map((el) => `${ELEMENTS[el].icon}<strong>${stats.elem[el]}%</strong>`).join(' · ');
-      const resLine = ELEMENT_ORDER.map((el) => `${ELEMENTS[el].icon}<strong>${Math.min(PLAYER_RES_CAP, stats.res[el])}%</strong>`).join(' · ');
-      const filterOpts = (['all', ...ELEMENT_ORDER, 'guile'] as const)
-        .map((f) => {
-          const label = f === 'all' ? 'All' : f === 'guile' ? '🎭 Guile' : `${ELEMENTS[f].icon} ${ELEMENTS[f].name}`;
-          return `<option value="${f}" ${this.itemElemFilter === f ? 'selected' : ''}>${label}</option>`;
-        })
-        .join('');
-
-      bodyHtml = `
-        <div class="tabs" style="flex-shrink:0;">${heroTabs}</div>
-        <div class="grid-2 modal-split">
-          <div class="subcard panel-col">
-            <div class="scroll-list">
-              <div style="display:flex;justify-content:space-between;align-items:center;">
-                <strong>${escapeHtml(hero.name)} — Lv.${hero.level} ${hero.classId}</strong>
-                <span class="muted">XP ${hero.xp}/${xpForNextLevel(hero.level)}</span>
-              </div>
-              <div class="stat-grid">
-                <div>❤️ HP: <strong>${stats.maxHp}</strong></div>
-                <div>⚡ AP: <strong>${stats.ap}</strong></div>
-                <div>🥾 MP: <strong>${stats.mp}</strong></div>
-                <div>🎭 Guile: <strong>${stats.guile}</strong></div>
-                <div>🪝 Tackle: <strong>${stats.tackle ?? 0}</strong></div>
-                <div>💨 Flee: <strong>${stats.flee ?? 0}</strong></div>
-                <div>⏱ Init: <strong>${stats.initiative}</strong></div>
-                <div>🎯 Rng: <strong>+${stats.range}</strong></div>
-              </div>
-              <div class="muted" style="font-size:11px;margin-top:4px;">Elem%: ${elemLine}</div>
-              <div class="muted" style="font-size:11px;">Res%: ${resLine}</div>
-              <h4 style="margin-top:6px;">Equipped</h4>
-              ${equippedHtml}
-              <h4 style="margin-top:6px;">Set Bonuses</h4>
-              <div style="display:flex;flex-direction:column;gap:5px;">${setsHtml}</div>
-            </div>
-          </div>
-          <div class="subcard panel-col">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <h4>Shared Inventory</h4>
-              <select id="inv-elem-filter">${filterOpts}</select>
-            </div>
-            <div class="scroll-list">${invHtml}</div>
-          </div>
-        </div>
-      `;
-    } else if (this.selectedSheetTab === 'spells') {
-      const availPts = getAvailableSpellPoints(hero);
-      const spentPts = getSpentSpellPoints(hero);
-      const totalPts = getTotalSpellPointsForLevel(hero.level);
-      const classEls = CLASS_ELEMENTS[hero.classId];
-      if (!this.selectedSpellDetailId || !hero.spellIds.includes(this.selectedSpellDetailId)) {
-        this.selectedSpellDetailId = hero.spellIds[0] ?? null;
-        this.previewSpellRank = null;
-      }
-
-      const filterPills = (['all', ...classEls, 'neutral'] as ('all' | SpellElement)[])
-        .map((f) => {
-          const count =
-            f === 'all'
-              ? hero.spellIds.length
-              : hero.spellIds.filter((sid) => SPELLS[sid]?.element === f).length;
-          const label =
-            f === 'all'
-              ? `All (${count})`
-              : f === 'neutral'
-                ? `${NEUTRAL_META.icon} Neutral (${count})`
-                : `${ELEMENTS[f].icon} ${ELEMENTS[f].name} (${count})`;
-          return `<button type="button" class="spell-el-pill ${this.spellBookElementFilter === f ? 'active' : ''}" data-spell-el="${f}">${label}</button>`;
-        })
-        .join('');
-
-      const visibleSpellIds = hero.spellIds.filter((sid) => {
-        if (this.spellBookElementFilter === 'all') return true;
-        return SPELLS[sid]?.element === this.spellBookElementFilter;
-      });
-
-      const spellRowsHtml = visibleSpellIds
-        .map((sid) => {
-          const rank = hero.spellRanks?.[sid] ?? 1;
-          const s = getScaledSpell(sid, rank);
-          if (!s) return '';
-          const locked = hero.level < s.unlockLevel;
-          const { icon } = getSpellVisual(s.id, s.element, s.effects);
-          const elMeta = s.element === 'neutral' ? NEUTRAL_META : ELEMENTS[s.element];
-          const rangeStr = s.minRange === s.maxRange ? `${s.maxRange}` : `${s.minRange}-${s.maxRange}`;
-          const isSel = sid === this.selectedSpellDetailId;
-          const canUp = !locked && availPts > 0 && rank < MAX_SPELL_RANK;
-          return `
-            <div class="spell-list-row ${isSel ? 'selected' : ''} ${locked ? 'locked' : ''}" data-spell-select="${sid}">
-              <div class="spell-list-left">
-                <div class="spell-list-icon" style="border-color:${elMeta.color}">${icon}</div>
-                <div style="min-width:0;">
-                  <div class="ellipsis"><strong>${escapeHtml(s.name)}</strong> ${locked ? `<span class="lock-pill">🔒 Lv.${s.unlockLevel}</span>` : ''}</div>
-                  <div class="muted" style="font-size:11px;">${elMeta.icon} ${s.apCost} AP • ${rangeStr} Rng${s.cooldown > 0 ? ` • CD ${s.cooldown}` : ''}</div>
-                </div>
-              </div>
-              <div class="spell-list-right">
-                <span class="spell-rank-label ${rank >= MAX_SPELL_RANK ? 'max' : ''}">R${rank}/${MAX_SPELL_RANK}</span>
-                <button type="button" class="spell-quick-up" data-spell-up="${sid}" title="${locked ? `Unlocks at Lv.${s.unlockLevel}` : rank >= MAX_SPELL_RANK ? 'Max Rank' : 'Upgrade (1 SP)'}" ${canUp ? '' : 'disabled'}>+</button>
-              </div>
-            </div>
-          `;
-        })
-        .join('');
-
-      const detailHtml = this.selectedSpellDetailId
-        ? this.buildSpellDetailHtml(hero, this.selectedSpellDetailId, availPts)
-        : `<div class="muted" style="padding:16px;">Select a spell.</div>`;
-
-      bodyHtml = `
-        <div class="tabs" style="flex-shrink:0;">${heroTabs}</div>
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;flex-shrink:0;">
-          <span><strong>${escapeHtml(hero.name)}</strong> • Spell Points: <strong>${availPts}</strong> / ${totalPts} (${spentPts} spent • +1/lvl, +1 bonus at Lv.5/10/15/20)</span>
-          <button id="btn-respec-spells" ${inCombat || spentPts <= 0 ? 'disabled' : ''}>${inCombat ? 'Respec (Town only)' : 'Reset Ranks (Free)'}</button>
-        </div>
-        <div class="spell-el-filters">${filterPills}</div>
-        <div class="spells-book-layout">
-          <div class="subcard panel-col">
-            <div class="spell-list-header">
-              <span>Spell</span>
-              <span>Rank</span>
-            </div>
-            <div class="scroll-list" id="spell-book-list">${spellRowsHtml}</div>
-          </div>
-          <div class="subcard panel-col" id="spell-book-detail">
-            ${detailHtml}
-          </div>
-        </div>
-      `;
-    } else if (this.selectedSheetTab === 'roster') {
-      bodyHtml = this.buildRosterTabHtml(save, roster, inCombat);
-    } else {
-      const recipeListHtml = this.buildForgeRecipeListHtml(save);
-      const craftTableHtml = this.buildForgeCraftTableHtml(save);
-      const invListHtml = this.buildForgeInventoryListHtml(save);
-      const elemFilterOpts = (['all', ...ELEMENT_ORDER, 'guile'] as const)
-        .map((f) => {
-          const label = f === 'all' ? 'All Elem' : f === 'guile' ? '🎭 Guile' : `${ELEMENTS[f].icon} ${ELEMENTS[f].name}`;
-          return `<option value="${f}" ${this.itemElemFilter === f ? 'selected' : ''}>${label}</option>`;
-        })
-        .join('');
-
-      bodyHtml = `
-        <div class="forge-layout">
-          <div class="subcard panel-col">
-            <div class="panel-head">
-              <h4>Recipes</h4>
-              <span class="muted" id="forge-recipe-count"></span>
-            </div>
-            <div class="panel-controls">
-              <input id="forge-recipe-search" type="search" placeholder="Search recipes..." value="${escapeAttr(this.forgeRecipeSearch)}" />
-            </div>
-            <div class="panel-controls">
-              <select id="forge-recipe-set">
-                <option value="all" ${this.forgeRecipeSet === 'all' ? 'selected' : ''}>All Sets</option>
-                ${(['wooling', 'slime', 'goblin', 'gobking', 'bog'] as SetId[])
-                  .map((s) => `<option value="${s}" ${this.forgeRecipeSet === s ? 'selected' : ''}>${escapeHtml(ITEM_SETS[s].name)}</option>`)
-                  .join('')}
-              </select>
-              <select id="forge-elem-filter">${elemFilterOpts}</select>
-              <select id="forge-recipe-sort">
-                <option value="set" ${this.forgeRecipeSort === 'set' ? 'selected' : ''}>Set</option>
-                <option value="name" ${this.forgeRecipeSort === 'name' ? 'selected' : ''}>Name</option>
-                <option value="rarity" ${this.forgeRecipeSort === 'rarity' ? 'selected' : ''}>Rarity</option>
-                <option value="gold" ${this.forgeRecipeSort === 'gold' ? 'selected' : ''}>Gold</option>
-              </select>
-            </div>
-            <div class="scroll-list" id="forge-recipe-list">${recipeListHtml}</div>
-            <label class="craftable-toggle">
-              <input id="forge-craftable-only" type="checkbox" ${this.forgeCraftableOnly ? 'checked' : ''} />
-              Show craftable only
-            </label>
-          </div>
-
-          <div class="subcard panel-col craft-table-col">
-            <div class="panel-head">
-              <h4>Craft Table</h4>
-            </div>
-            <div class="craft-table-body" id="forge-craft-table">${craftTableHtml}</div>
-          </div>
-
-          <div class="subcard panel-col">
-            <div class="panel-head">
-              <h4>Inventory</h4>
-              <div class="mini-tabs">
-                <button class="mini-tab ${this.forgeInvTab === 'all' ? 'active' : ''}" data-inv-tab="all">All</button>
-                <button class="mini-tab ${this.forgeInvTab === 'gear' ? 'active' : ''}" data-inv-tab="gear">Gear</button>
-                <button class="mini-tab ${this.forgeInvTab === 'resources' ? 'active' : ''}" data-inv-tab="resources">Mats</button>
-              </div>
-            </div>
-            <div class="panel-controls">
-              <input id="forge-inv-search" type="search" placeholder="Search bag..." value="${escapeAttr(this.forgeInvSearch)}" />
-              <select id="forge-inv-sort">
-                <option value="rarity" ${this.forgeInvSort === 'rarity' ? 'selected' : ''}>Rarity</option>
-                <option value="name" ${this.forgeInvSort === 'name' ? 'selected' : ''}>Name</option>
-                <option value="slot" ${this.forgeInvSort === 'slot' ? 'selected' : ''}>Slot</option>
-              </select>
-            </div>
-            <div class="scroll-list" id="forge-inv-list">${invListHtml}</div>
-            <div class="inv-footer">
-              <span>🪙 <strong>${save.gold}</strong></span>
-              <span>✨ Dust: <strong>${save.materials.forge_dust ?? 0}</strong></span>
-            </div>
-          </div>
-        </div>
-      `;
-    }
-
-    this.setModalHtml(`party:${this.selectedSheetTab}:${hero.id}`, `
-      <div class="modal-card modal-lg">
-        <div class="modal-header has-sheet-tabs">
-          <h2>${this.selectedSheetTab === 'forge' ? '⚒️ Blacksmith Forge' : this.selectedSheetTab === 'spells' ? '✨ Spell Ranks' : this.selectedSheetTab === 'stats' ? '📊 Characteristics' : this.selectedSheetTab === 'roster' ? '🧭 Party Roster' : '🛡️ Party & Equipment'}</h2>
-          ${sheetTabs}
-          <div class="modal-header-right">
-            ${this.selectedSheetTab === 'forge' ? `<span class="pill gold">🪙 ${save.gold}</span>` : ''}
-            <button id="m-close">✕</button>
-          </div>
-        </div>
-        <div class="modal-body">
-          ${bodyHtml}
+  private buildCoreStatAllocRow(
+    stat: 'vit' | 'guile' | 'tackle' | 'flee',
+    label: string,
+    detail: string,
+    minCost: number,
+    maxAmt: number,
+    availPts: number,
+    inCombat: boolean,
+  ): string {
+    const dis = !inCombat && availPts >= minCost ? '' : 'disabled';
+    return `
+      <div class="item-row char-alloc-row">
+        <div><strong>${label}</strong><div class="muted" style="font-size:11px;">${detail}</div></div>
+        <div style="display:flex;gap:4px;">
+          <button class="char-invest-btn" data-stat="${stat}" data-amt="1" ${dis}>+1</button>
+          <button class="char-invest-btn" data-stat="${stat}" data-amt="5" ${dis}>+5</button>
+          <button class="char-invest-btn primary" data-stat="${stat}" data-amt="${maxAmt}" ${dis}>Max</button>
         </div>
       </div>
-    `);
+    `;
+  }
 
+  private buildPartyStatsTabHtml(hero: Hero, stats: ReturnType<typeof getEffectiveStats>, heroTabs: string, inCombat: boolean): string {
+    const availPts = getAvailableCharacteristicPoints(hero);
+    const totalPts = getTotalCharacteristicPoints(hero.level);
+    const spentPts = getSpentCharacteristicPoints(hero);
+    const alloc = hero.charPointsAlloc ?? { vit: 0, guile: 0, tackle: 0, flee: 0, elem: { earth: 0, wind: 0, fire: 0, water: 0, light: 0, dark: 0 } };
+    const elemRows = ELEMENT_ORDER.map((el) => {
+      const meta = ELEMENTS[el];
+      const inv = alloc.elem[el] ?? 0;
+      const nextCost = elemNextPointCost(inv);
+      const can1 = !inCombat && availPts >= nextCost && inv < 300;
+      return `
+        <div class="item-row char-alloc-row">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span>${meta.icon}</span>
+            <div><strong>${meta.name}</strong><div class="muted" style="font-size:11px;">Invested: +${inv}% • Total: <strong>+${stats.elem[el] ?? 0}%</strong></div></div>
+          </div>
+          <div style="display:flex;align-items:center;gap:4px;">
+            <span class="pill" style="font-size:10px;padding:1px 6px;">${inv >= 300 ? 'MAX' : `${nextCost}pt`}</span>
+            <button class="char-invest-btn" data-stat="${el}" data-amt="1" ${can1 ? '' : 'disabled'}>+1</button>
+            <button class="char-invest-btn" data-stat="${el}" data-amt="5" ${can1 ? '' : 'disabled'}>+5</button>
+            <button class="char-invest-btn primary" data-stat="${el}" data-amt="300" ${can1 ? '' : 'disabled'}>Max</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+    const resSummary = ELEMENT_ORDER.map((el) => {
+      const raw = stats.res[el] ?? 0;
+      return `<div class="char-res-pill">${ELEMENTS[el].icon} <strong>${Math.min(PLAYER_RES_CAP, raw)}%</strong>${raw >= PLAYER_RES_CAP ? ' <span class="cap-tag">MAX</span>' : ''}</div>`;
+    }).join('');
+    const coreRows = [
+      this.buildCoreStatAllocRow('vit', '❤️ Vitality (+2 HP / 1pt)', `Invested: +${alloc.vit * 2} HP • Total Max HP: <strong>${stats.maxHp}</strong>`, 1, 285, availPts, inCombat),
+      this.buildCoreStatAllocRow('guile', '🎭 Guile (+1 / 2pt)', `Invested: +${alloc.guile} • Total Guile: <strong>${stats.guile}</strong>`, 2, 142, availPts, inCombat),
+      this.buildCoreStatAllocRow('tackle', '🪝 Tackle (+1 / 2pt)', `Invested: +${alloc.tackle ?? 0} • Total Tackle: <strong>${stats.tackle ?? 0}</strong>`, 2, 142, availPts, inCombat),
+      this.buildCoreStatAllocRow('flee', '💨 Flee (+1 / 2pt)', `Invested: +${alloc.flee ?? 0} • Total Flee: <strong>${stats.flee ?? 0}</strong>`, 2, 142, availPts, inCombat),
+    ].join('');
+
+    return `
+      <div class="tabs" style="flex-shrink:0;">${heroTabs}</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;flex-shrink:0;">
+        <span><strong>${escapeHtml(hero.name)}</strong> Lv.${hero.level} • Points: <strong>${availPts}</strong> / ${totalPts} (${spentPts} spent • +15/lvl)</span>
+        <button id="btn-respec-chars" ${inCombat || spentPts <= 0 ? 'disabled' : ''}>${inCombat ? 'Respec (Town only)' : 'Reset Stats (Free)'}</button>
+      </div>
+      <div class="grid-2 modal-split">
+        <div class="subcard panel-col"><h4>Elements (1:1 → 100%, 2:1 → 200%, 3:1 → 300%)</h4><div class="scroll-list">${elemRows}</div></div>
+        <div class="subcard panel-col">
+          <h4>Core &amp; Resistances</h4>${coreRows}
+          <h4 style="margin-top:10px;">Elemental Resistances (Cap 50%)</h4><div class="char-res-grid">${resSummary}</div>
+          <div class="stat-grid" style="margin-top:10px;"><div>⚡ AP: <strong>${stats.ap}</strong></div><div>🥾 MP: <strong>${stats.mp}</strong></div><div>🎯 Rng: <strong>+${stats.range}</strong></div><div>⏱ Init: <strong>${stats.initiative}</strong></div></div>
+        </div>
+      </div>
+    `;
+  }
+
+  private buildPartyGearTabHtml(
+    save: SaveState,
+    hero: Hero,
+    stats: ReturnType<typeof getEffectiveStats>,
+    setSummary: ReturnType<typeof getActiveSetBonuses>,
+    heroTabs: string,
+  ): string {
+    const equippedHtml = SLOTS.map((slot) => {
+      const item = hero.equipment[slot];
+      if (!item) return `<div class="item-row"><span class="muted">${slot.toUpperCase()}: Empty</span></div>`;
+      const tpl = (() => { try { return getTemplateById(item.templateId); } catch { return null; } })();
+      const tip = tpl ? `Roll range: ${formatItemStatRanges(tpl.statRanges)}` : '';
+      const setTag = item.setId
+        ? `<span class="set-badge" style="border-color:${ITEM_SETS[item.setId].color};color:${ITEM_SETS[item.setId].color}">${escapeHtml(ITEM_SETS[item.setId].name)}</span>`
+        : '';
+      return `
+        <div class="item-row" title="${escapeAttr(tip)}">
+          <div><strong style="color:${rarityColor(item.rarity)}">${escapeHtml(item.name)}</strong> ${setTag}<div class="muted">${slot.toUpperCase()} • ${formatItemStats(item.stats)}</div></div>
+          <button class="unequip-btn" data-slot="${slot}">Unequip</button>
+        </div>
+      `;
+    }).join('');
+
+    const setsHtml = setSummary.activeSets.length
+      ? setSummary.activeSets.map((s) => `<div class="set-bonus-box"><strong style="color:${s.set.color}">${escapeHtml(s.set.name)} (${s.count}/4)</strong><div class="${s.has2 ? 'ing-ok' : 'muted'}">2pc: ${escapeHtml(s.set.bonus2.label)}</div><div class="${s.has4 ? 'ing-ok' : 'muted'}">4pc: ${escapeHtml(s.set.bonus4.label)}</div></div>`).join('')
+      : `<div class="muted">Equip 2 or 4 pieces of the same Set to unlock bonuses.</div>`;
+
+    const filteredInv = save.inventory.map((item, i) => ({ item, i })).filter(({ item }) => itemMatchesElementFilter(item.stats, this.itemElemFilter));
+    const invHtml = filteredInv.length
+      ? filteredInv.map(({ item, i }) => {
+          const dust = item.rarity === 'epic' ? 12 : item.rarity === 'rare' ? 5 : 2;
+          const tpl = (() => { try { return getTemplateById(item.templateId); } catch { return null; } })();
+          const tip = tpl ? `Roll range: ${formatItemStatRanges(tpl.statRanges)}` : '';
+          const setTag = item.setId
+            ? `<span class="set-badge" style="border-color:${ITEM_SETS[item.setId].color};color:${ITEM_SETS[item.setId].color}">${escapeHtml(ITEM_SETS[item.setId].name)}</span>`
+            : '';
+          return `
+            <div class="item-row" title="${escapeAttr(tip)}">
+              <div><strong style="color:${rarityColor(item.rarity)}">${escapeHtml(item.name)}</strong> ${setTag}<div class="muted">${item.slot.toUpperCase()} • ${formatItemStats(item.stats)}</div></div>
+              <div style="display:flex;gap:4px;"><button class="salvage-btn" data-idx="${i}" title="Salvage for ${dust} Forge Dust">✨${dust}</button><button class="equip-btn primary" data-idx="${i}">Equip</button></div>
+            </div>
+          `;
+        }).join('')
+      : `<div class="muted">No matching gear in pack.</div>`;
+
+    const elemLine = ELEMENT_ORDER.map((el) => `${ELEMENTS[el].icon}<strong>${stats.elem[el]}%</strong>`).join(' · ');
+    const resLine = ELEMENT_ORDER.map((el) => `${ELEMENTS[el].icon}<strong>${Math.min(PLAYER_RES_CAP, stats.res[el])}%</strong>`).join(' · ');
+    const filterOpts = (['all', ...ELEMENT_ORDER, 'guile'] as const)
+      .map((f) => `<option value="${f}" ${this.itemElemFilter === f ? 'selected' : ''}>${f === 'all' ? 'All' : f === 'guile' ? '🎭 Guile' : `${ELEMENTS[f].icon} ${ELEMENTS[f].name}`}</option>`)
+      .join('');
+
+    return `
+      <div class="tabs" style="flex-shrink:0;">${heroTabs}</div>
+      <div class="grid-2 modal-split">
+        <div class="subcard panel-col">
+          <div class="scroll-list">
+            <div style="display:flex;justify-content:space-between;align-items:center;"><strong>${escapeHtml(hero.name)} — Lv.${hero.level} ${hero.classId}</strong><span class="muted">XP ${hero.xp}/${xpForNextLevel(hero.level)}</span></div>
+            <div class="stat-grid">
+              <div>❤️ HP: <strong>${stats.maxHp}</strong></div><div>⚡ AP: <strong>${stats.ap}</strong></div>
+              <div>🥾 MP: <strong>${stats.mp}</strong></div><div>🎭 Guile: <strong>${stats.guile}</strong></div>
+              <div>🪝 Tackle: <strong>${stats.tackle ?? 0}</strong></div><div>💨 Flee: <strong>${stats.flee ?? 0}</strong></div>
+              <div>⏱ Init: <strong>${stats.initiative}</strong></div><div>🎯 Rng: <strong>+${stats.range}</strong></div>
+            </div>
+            <div class="muted" style="font-size:11px;margin-top:4px;">Elem%: ${elemLine}</div>
+            <div class="muted" style="font-size:11px;">Res%: ${resLine}</div>
+            <h4 style="margin-top:6px;">Equipped</h4>${equippedHtml}
+            <h4 style="margin-top:6px;">Set Bonuses</h4><div style="display:flex;flex-direction:column;gap:5px;">${setsHtml}</div>
+          </div>
+        </div>
+        <div class="subcard panel-col">
+          <div style="display:flex;justify-content:space-between;align-items:center;"><h4>Shared Inventory</h4><select id="inv-elem-filter">${filterOpts}</select></div>
+          <div class="scroll-list">${invHtml}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  private buildPartySpellsTabHtml(hero: Hero, heroTabs: string, inCombat: boolean): string {
+    const availPts = getAvailableSpellPoints(hero);
+    const spentPts = getSpentSpellPoints(hero);
+    const totalPts = getTotalSpellPointsForLevel(hero.level);
+    const classEls = CLASS_ELEMENTS[hero.classId];
+    if (!this.selectedSpellDetailId || !hero.spellIds.includes(this.selectedSpellDetailId)) {
+      this.selectedSpellDetailId = hero.spellIds[0] ?? null;
+      this.previewSpellRank = null;
+    }
+    const filterPills = (['all', ...classEls, 'neutral'] as ('all' | SpellElement)[])
+      .map((f) => {
+        const count = f === 'all' ? hero.spellIds.length : hero.spellIds.filter((sid) => SPELLS[sid]?.element === f).length;
+        const label = f === 'all' ? `All (${count})` : f === 'neutral' ? `${NEUTRAL_META.icon} Neutral (${count})` : `${ELEMENTS[f].icon} ${ELEMENTS[f].name} (${count})`;
+        return `<button type="button" class="spell-el-pill ${this.spellBookElementFilter === f ? 'active' : ''}" data-spell-el="${f}">${label}</button>`;
+      }).join('');
+    const visibleSpellIds = hero.spellIds.filter((sid) => this.spellBookElementFilter === 'all' || SPELLS[sid]?.element === this.spellBookElementFilter);
+    const spellRowsHtml = visibleSpellIds.map((sid) => {
+      const rank = hero.spellRanks?.[sid] ?? 1;
+      const s = getScaledSpell(sid, rank);
+      if (!s) return '';
+      const locked = hero.level < s.unlockLevel;
+      const { icon } = getSpellVisual(s.id, s.element, s.effects);
+      const elMeta = s.element === 'neutral' ? NEUTRAL_META : ELEMENTS[s.element];
+      const rangeStr = s.minRange === s.maxRange ? `${s.maxRange}` : `${s.minRange}-${s.maxRange}`;
+      const canUp = !locked && availPts > 0 && rank < MAX_SPELL_RANK;
+      return `
+        <div class="spell-list-row ${sid === this.selectedSpellDetailId ? 'selected' : ''} ${locked ? 'locked' : ''}" data-spell-select="${sid}">
+          <div class="spell-list-left">
+            <div class="spell-list-icon" style="border-color:${elMeta.color}">${icon}</div>
+            <div style="min-width:0;">
+              <div class="ellipsis"><strong>${escapeHtml(s.name)}</strong> ${locked ? `<span class="lock-pill">🔒 Lv.${s.unlockLevel}</span>` : ''}</div>
+              <div class="muted" style="font-size:11px;">${elMeta.icon} ${s.apCost} AP • ${rangeStr} Rng${s.cooldown > 0 ? ` • CD ${s.cooldown}` : ''}</div>
+            </div>
+          </div>
+          <div class="spell-list-right">
+            <span class="spell-rank-label ${rank >= MAX_SPELL_RANK ? 'max' : ''}">R${rank}/${MAX_SPELL_RANK}</span>
+            <button type="button" class="spell-quick-up" data-spell-up="${sid}" title="${locked ? `Unlocks at Lv.${s.unlockLevel}` : rank >= MAX_SPELL_RANK ? 'Max Rank' : 'Upgrade (1 SP)'}" ${canUp ? '' : 'disabled'}>+</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+    const detailHtml = this.selectedSpellDetailId
+      ? this.buildSpellDetailHtml(hero, this.selectedSpellDetailId, availPts)
+      : `<div class="muted" style="padding:16px;">Select a spell.</div>`;
+    return `
+      <div class="tabs" style="flex-shrink:0;">${heroTabs}</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;flex-shrink:0;">
+        <span><strong>${escapeHtml(hero.name)}</strong> • Spell Points: <strong>${availPts}</strong> / ${totalPts} (${spentPts} spent • +1/lvl, +1 bonus at Lv.5/10/15/20)</span>
+        <button id="btn-respec-spells" ${inCombat || spentPts <= 0 ? 'disabled' : ''}>${inCombat ? 'Respec (Town only)' : 'Reset Ranks (Free)'}</button>
+      </div>
+      <div class="spell-el-filters">${filterPills}</div>
+      <div class="spells-book-layout">
+        <div class="subcard panel-col"><div class="spell-list-header"><span>Spell</span><span>Rank</span></div><div class="scroll-list" id="spell-book-list">${spellRowsHtml}</div></div>
+        <div class="subcard panel-col" id="spell-book-detail">${detailHtml}</div>
+      </div>
+    `;
+  }
+
+  private buildPartyForgeTabHtml(save: SaveState): string {
+    const elemFilterOpts = (['all', ...ELEMENT_ORDER, 'guile'] as const)
+      .map((f) => `<option value="${f}" ${this.itemElemFilter === f ? 'selected' : ''}>${f === 'all' ? 'All Elem' : f === 'guile' ? '🎭 Guile' : `${ELEMENTS[f].icon} ${ELEMENTS[f].name}`}</option>`)
+      .join('');
+    return `
+      <div class="forge-layout">
+        <div class="subcard panel-col">
+          <div class="panel-head"><h4>Recipes</h4><span class="muted" id="forge-recipe-count"></span></div>
+          <div class="panel-controls"><input id="forge-recipe-search" type="search" placeholder="Search recipes..." value="${escapeAttr(this.forgeRecipeSearch)}" /></div>
+          <div class="panel-controls">
+            <select id="forge-recipe-set"><option value="all" ${this.forgeRecipeSet === 'all' ? 'selected' : ''}>All Sets</option>${(['wooling', 'slime', 'goblin', 'gobking', 'bog'] as SetId[]).map((s) => `<option value="${s}" ${this.forgeRecipeSet === s ? 'selected' : ''}>${escapeHtml(ITEM_SETS[s].name)}</option>`).join('')}</select>
+            <select id="forge-elem-filter">${elemFilterOpts}</select>
+            <select id="forge-recipe-sort"><option value="set" ${this.forgeRecipeSort === 'set' ? 'selected' : ''}>Set</option><option value="name" ${this.forgeRecipeSort === 'name' ? 'selected' : ''}>Name</option><option value="rarity" ${this.forgeRecipeSort === 'rarity' ? 'selected' : ''}>Rarity</option><option value="gold" ${this.forgeRecipeSort === 'gold' ? 'selected' : ''}>Gold</option></select>
+          </div>
+          <div class="scroll-list" id="forge-recipe-list">${this.buildForgeRecipeListHtml(save)}</div>
+          <label class="craftable-toggle"><input id="forge-craftable-only" type="checkbox" ${this.forgeCraftableOnly ? 'checked' : ''} /> Show craftable only</label>
+        </div>
+        <div class="subcard panel-col craft-table-col"><div class="panel-head"><h4>Craft Table</h4></div><div class="craft-table-body" id="forge-craft-table">${this.buildForgeCraftTableHtml(save)}</div></div>
+        <div class="subcard panel-col">
+          <div class="panel-head"><h4>Inventory</h4><div class="mini-tabs"><button class="mini-tab ${this.forgeInvTab === 'all' ? 'active' : ''}" data-inv-tab="all">All</button><button class="mini-tab ${this.forgeInvTab === 'gear' ? 'active' : ''}" data-inv-tab="gear">Gear</button><button class="mini-tab ${this.forgeInvTab === 'resources' ? 'active' : ''}" data-inv-tab="resources">Mats</button></div></div>
+          <div class="panel-controls"><input id="forge-inv-search" type="search" placeholder="Search bag..." value="${escapeAttr(this.forgeInvSearch)}" /><select id="forge-inv-sort"><option value="rarity" ${this.forgeInvSort === 'rarity' ? 'selected' : ''}>Rarity</option><option value="name" ${this.forgeInvSort === 'name' ? 'selected' : ''}>Name</option><option value="slot" ${this.forgeInvSort === 'slot' ? 'selected' : ''}>Slot</option></select></div>
+          <div class="scroll-list" id="forge-inv-list">${this.buildForgeInventoryListHtml(save)}</div>
+          <div class="inv-footer"><span>🪙 <strong>${save.gold}</strong></span><span>✨ Dust: <strong>${save.materials.forge_dust ?? 0}</strong></span></div>
+        </div>
+      </div>
+    `;
+  }
+
+  private bindPartyModalEvents(save: SaveState, roster: Hero[], hero: Hero, inCombat: boolean): void {
     this.modalEl.querySelector('#m-close')?.addEventListener('click', () => this.cb.onCloseModal());
     this.modalEl.querySelectorAll<HTMLButtonElement>('.sheet-tab').forEach((b) => {
       b.addEventListener('click', () => {
-        this.selectedSheetTab = b.dataset.sheet as 'gear' | 'stats' | 'spells' | 'forge' | 'roster';
+        if (isOneOf(b.dataset.sheet, SHEET_TABS)) this.selectedSheetTab = b.dataset.sheet;
         this.pendingSwapInHeroId = null;
         this.openPartyModal(save, undefined, inCombat);
       });
     });
     this.modalEl.querySelectorAll<HTMLButtonElement>('.char-invest-btn').forEach((b) => {
       b.addEventListener('click', () => {
-        this.cb.onInvestChar(hero.id, b.dataset.stat as 'vit' | 'guile' | 'tackle' | 'flee' | ElementId, Number(b.dataset.amt));
+        const stat = b.dataset.stat;
+        if (!isOneOf(stat, INVEST_STATS)) return;
+        this.cb.onInvestChar(hero.id, stat, Number(b.dataset.amt));
         this.openPartyModal(save, undefined, inCombat);
       });
     });
@@ -1562,26 +1444,25 @@ export class HudView {
       this.cb.onRespecChars(hero.id);
       this.openPartyModal(save, undefined, inCombat);
     });
-    this.modalEl.querySelector<HTMLSelectElement>('#inv-elem-filter')?.addEventListener('change', (e) => {
-      this.itemElemFilter = (e.target as HTMLSelectElement).value as 'all' | ElementId | 'guile';
-      this.openPartyModal(save, undefined, inCombat);
-    });
+    for (const selId of ['#inv-elem-filter', '#forge-elem-filter']) {
+      this.modalEl.querySelector<HTMLSelectElement>(selId)?.addEventListener('change', (e) => {
+        if (e.target instanceof HTMLSelectElement) {
+          this.itemElemFilter = parseElemFilter(e.target.value);
+          this.openPartyModal(save, undefined, inCombat);
+        }
+      });
+    }
     this.modalEl.querySelectorAll<HTMLButtonElement>('.spell-el-pill').forEach((b) => {
       b.addEventListener('click', () => {
-        this.spellBookElementFilter = b.dataset.spellEl as 'all' | SpellElement;
+        if (isOneOf(b.dataset.spellEl, SPELL_EL_FILTERS)) this.spellBookElementFilter = b.dataset.spellEl;
         this.openPartyModal(save, undefined, inCombat);
       });
     });
-    this.modalEl.querySelector<HTMLSelectElement>('#forge-elem-filter')?.addEventListener('change', (e) => {
-      this.itemElemFilter = (e.target as HTMLSelectElement).value as 'all' | ElementId | 'guile';
-      this.openPartyModal(save, undefined, inCombat);
-    });
-    if (this.selectedSheetTab === 'roster') {
-      this.bindRosterInteractions(save, roster, inCombat);
-    }
+    if (this.selectedSheetTab === 'roster') this.bindRosterInteractions(save, roster, inCombat);
     this.modalEl.querySelectorAll<HTMLButtonElement>('.tab-btn[data-hero]').forEach((b) => {
       b.addEventListener('click', () => {
-        this.selectedPartyHeroId = b.dataset.hero!;
+        if (!b.dataset.hero) return;
+        this.selectedPartyHeroId = b.dataset.hero;
         this.selectedSpellDetailId = null;
         this.previewSpellRank = null;
         this.openPartyModal(save, undefined, inCombat);
@@ -1589,7 +1470,9 @@ export class HudView {
     });
     this.modalEl.querySelectorAll<HTMLButtonElement>('.unequip-btn').forEach((b) => {
       b.addEventListener('click', () => {
-        this.cb.onUnequipItem(hero.id, b.dataset.slot as GearSlot);
+        const slot = SLOTS.find((s) => s === b.dataset.slot);
+        if (!slot) return;
+        this.cb.onUnequipItem(hero.id, slot);
         this.openPartyModal(save, undefined, inCombat);
       });
     });
@@ -1604,12 +1487,9 @@ export class HudView {
       this.previewSpellRank = null;
       this.openPartyModal(save, undefined, inCombat);
     });
-
-    if (this.selectedSheetTab === 'forge') {
-      this.bindForgeInteractions(save, inCombat);
-    } else if (this.selectedSheetTab === 'spells') {
-      this.bindSpellBookInteractions(save, hero, inCombat);
-    } else {
+    if (this.selectedSheetTab === 'forge') this.bindForgeInteractions(save, inCombat);
+    else if (this.selectedSheetTab === 'spells') this.bindSpellBookInteractions(save, hero, inCombat);
+    else {
       this.modalEl.querySelectorAll<HTMLButtonElement>('.salvage-btn').forEach((b) => {
         b.addEventListener('click', () => {
           this.cb.onSalvageItem(Number(b.dataset.idx));
@@ -1617,6 +1497,64 @@ export class HudView {
         });
       });
     }
+  }
+
+  private getSheetTabTitle(): string {
+    if (this.selectedSheetTab === 'forge') return '⚒️ Blacksmith Forge';
+    if (this.selectedSheetTab === 'spells') return '✨ Spell Ranks';
+    if (this.selectedSheetTab === 'stats') return '📊 Characteristics';
+    if (this.selectedSheetTab === 'roster') return '🧭 Party Roster';
+    return '🛡️ Party & Equipment';
+  }
+
+  private buildSheetTabStripHtml(partySize: number): string {
+    const items: Array<{ id: 'gear' | 'stats' | 'spells' | 'forge' | 'roster'; label: string }> = [
+      { id: 'gear', label: '🛡️ Gear &amp; Sets' },
+      { id: 'stats', label: '📊 Stats' },
+      { id: 'spells', label: '✨ Spells' },
+      { id: 'forge', label: '⚒️ Forge' },
+      { id: 'roster', label: `🧭 Roster (${partySize}/4)` },
+    ];
+    return `<div class="sheet-tabs">${items.map((it) => `<button class="sheet-tab ${this.selectedSheetTab === it.id ? 'active' : ''}" data-sheet="${it.id}">${it.label}</button>`).join('')}</div>`;
+  }
+
+  public openPartyModal(
+    save: SaveState,
+    initialTab?: 'gear' | 'stats' | 'spells' | 'forge' | 'roster',
+    inCombat = false,
+  ): void {
+    if (initialTab) this.selectedSheetTab = initialTab;
+    const roster = save.roster && save.roster.length > 0 ? save.roster : save.party;
+    const hero: Hero = roster.find((h) => h.id === this.selectedPartyHeroId) ?? save.party[0] ?? roster[0];
+    if (!hero) return;
+    this.selectedPartyHeroId = hero.id;
+    const stats = getEffectiveStats(hero);
+    const heroTabs = this.buildPartyHeroTabsHtml(save, hero);
+    const bodyHtml =
+      this.selectedSheetTab === 'stats'
+        ? this.buildPartyStatsTabHtml(hero, stats, heroTabs, inCombat)
+        : this.selectedSheetTab === 'gear'
+          ? this.buildPartyGearTabHtml(save, hero, stats, getActiveSetBonuses(hero), heroTabs)
+          : this.selectedSheetTab === 'spells'
+            ? this.buildPartySpellsTabHtml(hero, heroTabs, inCombat)
+            : this.selectedSheetTab === 'roster'
+              ? this.buildRosterTabHtml(save, roster, inCombat)
+              : this.buildPartyForgeTabHtml(save);
+
+    this.setModalHtml(`party:${this.selectedSheetTab}:${hero.id}`, `
+      <div class="modal-card modal-lg">
+        <div class="modal-header has-sheet-tabs">
+          <h2>${this.getSheetTabTitle()}</h2>
+          ${this.buildSheetTabStripHtml(save.party.length)}
+          <div class="modal-header-right">
+            ${this.selectedSheetTab === 'forge' ? `<span class="pill gold">🪙 ${save.gold}</span>` : ''}
+            <button id="m-close">✕</button>
+          </div>
+        </div>
+        <div class="modal-body">${bodyHtml}</div>
+      </div>
+    `);
+    this.bindPartyModalEvents(save, roster, hero, inCombat);
   }
 
   private buildRosterTabHtml(save: SaveState, roster: Hero[], inCombat: boolean): string {
@@ -1862,7 +1800,7 @@ export class HudView {
     });
     this.modalEl.querySelectorAll<HTMLElement>('.roster-row[data-select-roster-id]').forEach((row) => {
       row.addEventListener('click', (e) => {
-        if ((e.target as HTMLElement).closest('button')) return;
+        if (e.target instanceof Element && e.target.closest('button')) return;
         this.selectedRosterHeroId = row.dataset.selectRosterId ?? null;
         this.openPartyModal(save, undefined, inCombat);
       });
@@ -1870,15 +1808,18 @@ export class HudView {
     this.modalEl.querySelectorAll<HTMLButtonElement>('.roster-toggle-btn').forEach((b) => {
       b.addEventListener('click', (e) => {
         e.stopPropagation();
+        const id = b.dataset.rosterId;
+        if (!id) return;
         this.pendingSwapInHeroId = null;
-        this.cb.onToggleRosterHero(b.dataset.rosterId!);
+        this.cb.onToggleRosterHero(id);
         this.openPartyModal(save, undefined, inCombat);
       });
     });
     this.modalEl.querySelectorAll<HTMLButtonElement>('.roster-swap-in-btn').forEach((b) => {
       b.addEventListener('click', (e) => {
         e.stopPropagation();
-        const id = b.dataset.swapInId!;
+        const id = b.dataset.swapInId;
+        if (!id) return;
         this.pendingSwapInHeroId = this.pendingSwapInHeroId === id ? null : id;
         this.selectedRosterHeroId = id;
         this.openPartyModal(save, undefined, inCombat);
@@ -1904,7 +1845,7 @@ export class HudView {
     this.modalEl.querySelectorAll<HTMLButtonElement>('.roster-jump-btn').forEach((b) => {
       b.addEventListener('click', () => {
         this.selectedPartyHeroId = b.dataset.jumpHero ?? this.selectedPartyHeroId;
-        this.selectedSheetTab = b.dataset.jumpTab as 'gear' | 'stats' | 'spells';
+        if (isOneOf(b.dataset.jumpTab, ROSTER_JUMP_TABS)) this.selectedSheetTab = b.dataset.jumpTab;
         this.pendingSwapInHeroId = null;
         this.openPartyModal(save, undefined, inCombat);
       });
@@ -1922,12 +1863,80 @@ export class HudView {
     });
   }
 
+  private buildSummonKitHtml(preview: Spell, previewRank: number): string {
+    const summonEff = preview.effects.find((e) => e.kind === 'summon');
+    if (!summonEff || summonEff.kind !== 'summon') return '';
+    const aura = summonEff.passiveAura;
+    const auraDesc = !aura
+      ? ''
+      : aura.kind === 'overgrowth'
+        ? `Overgrowth (Circle ${aura.radius}): -${aura.value} Guile to enemies inside`
+        : aura.kind === 'tidal_renewal'
+          ? `Tidal Renewal (Circle ${aura.radius}): allies ending turn inside restore ${aura.value}% missing HP`
+          : aura.kind === 'draconic_fervor'
+            ? `Draconic Fervor (Circle ${aura.radius}): allies inside gain +${aura.value}% All Elem`
+            : `${aura.kind} (Circle ${aura.radius})`;
+    const subChips = summonEff.spellIds
+      .map((subId) => {
+        const sub = getScaledSpell(subId, previewRank);
+        if (!sub) return '';
+        const subEl = sub.element === 'neutral' ? NEUTRAL_META : ELEMENTS[sub.element];
+        const subIcon = getSpellIconSvg(sub.id, sub.element, sub.effects);
+        return `
+          <div class="summon-subspell-chip" style="border-color:${subEl.color}66">
+            <span class="summon-subspell-icon">${subIcon}</span>
+            <span><strong>${escapeHtml(sub.name)}</strong> <span class="muted">${sub.apCost} AP</span></span>
+            ${buildDofusSpellTooltip(sub, previewRank, '', undefined, subIcon, subEl.color)}
+          </div>
+        `;
+      })
+      .join('');
+    return `
+      <div class="craft-section-label">Summon Kit — ${escapeHtml(summonEff.name)}</div>
+      <div class="summon-kit-box">
+        <div class="summon-stats-row">
+          <span>❤ ${summonEff.maxHp} (+45% HP)</span><span>⚡ ${summonEff.ap} AP</span>
+          <span>🥾 ${summonEff.mp} MP</span><span>🪝 ${summonEff.baseTackle ?? 10}</span><span>💨 ${summonEff.baseFlee ?? 10}</span>
+        </div>
+        ${auraDesc ? `<div class="summon-aura-row">🌀 ${escapeHtml(auraDesc)}</div>` : ''}
+        <div class="summon-subspell-list">${subChips}</div>
+      </div>
+    `;
+  }
+
+  private buildSpellCharacteristicsHtml(base: Spell, cur: Spell, preview: Spell, curRank: number, previewRank: number): string {
+    const perkLabel = getRank3PerkLabel(base);
+    const cdDisplay = preview.cooldown < cur.cooldown ? `<span class="val-up">${cur.cooldown} → ${preview.cooldown}t</span>` : `${preview.cooldown}t`;
+    const geomMap: Record<NonNullable<Spell['rangeType']>, string> = { star: 'Line + Diag', linear: 'Linear', diagonal: 'Diagonal', any: 'Any' };
+    const geomLabel = `${geomMap[preview.rangeType ?? 'any']}${preview.rangeModifiable === false ? ' (Fixed)' : ''}`;
+    return `
+      <div class="craft-section-label">Characteristics</div>
+      <div class="char-grid">
+        <div class="char-col">
+          <div class="char-row"><span>Casts / turn</span><strong>${preview.maxCastsPerTurn}${preview.maxCastsPerTarget ? ` (${preview.maxCastsPerTarget}/target)` : ''}</strong></div>
+          <div class="char-row"><span>Cooldown</span><strong>${cdDisplay}</strong></div>
+          <div class="char-row"><span>Area</span><strong>${formatAoELabel(preview.aoe)}</strong></div>
+          <div class="char-row"><span>Target</span><strong>${preview.targetKind}</strong></div>
+        </div>
+        <div class="char-col">
+          <div class="char-row"><span>Line of Sight</span><span class="${preview.requiresLoS ? 'chk-yes' : 'chk-no'}">${preview.requiresLoS ? '✓' : '✗'}</span></div>
+          <div class="char-row"><span>Geometry</span><strong>${geomLabel}</strong></div>
+          <div class="char-row"><span>Empty cell</span><span class="${preview.targetKind === 'empty' ? 'chk-yes' : 'chk-no'}">${preview.targetKind === 'empty' ? '✓' : '✗'}</span></div>
+          <div class="char-row"><span>R3 Perk</span><strong class="${previewRank >= 3 || curRank >= 3 ? 'ing-ok' : ''}">${escapeHtml(perkLabel)}</strong></div>
+        </div>
+      </div>
+    `;
+  }
+
+  private resolvePreviewRank(curRank: number): number {
+    return this.previewSpellRank && this.previewSpellRank >= 1 && this.previewSpellRank <= MAX_SPELL_RANK
+      ? this.previewSpellRank
+      : curRank;
+  }
+
   private buildSpellDetailHtml(hero: Hero, spellId: string, availPts: number): string {
     const curRank = hero.spellRanks?.[spellId] ?? 1;
-    const previewRank =
-      this.previewSpellRank && this.previewSpellRank >= 1 && this.previewSpellRank <= MAX_SPELL_RANK
-        ? this.previewSpellRank
-        : curRank;
+    const previewRank = this.resolvePreviewRank(curRank);
     const base = getScaledSpell(spellId, 1);
     const cur = getScaledSpell(spellId, curRank);
     const preview = getScaledSpell(spellId, previewRank);
@@ -1936,76 +1945,15 @@ export class HudView {
     const { icon } = getSpellVisual(preview.id, preview.element, preview.effects);
     const elMeta = preview.element === 'neutral' ? NEUTRAL_META : ELEMENTS[preview.element];
     const locked = hero.level < preview.unlockLevel;
-    const perkLabel = getRank3PerkLabel(base);
-    const rangeUp = preview.maxRange > cur.maxRange;
-    const cdImproved = preview.cooldown < cur.cooldown;
     const curRange = cur.minRange === cur.maxRange ? `${cur.maxRange}` : `${cur.minRange}–${cur.maxRange}`;
     const prevRange = preview.minRange === preview.maxRange ? `${preview.maxRange}` : `${preview.minRange}–${preview.maxRange}`;
-    const rangeDisplay = rangeUp ? `<span class="val-up">${curRange} → ${prevRange}</span>` : prevRange;
-    const cdDisplay = cdImproved ? `<span class="val-up">${cur.cooldown} → ${preview.cooldown}t</span>` : `${preview.cooldown}t`;
-
-    const rankTabs = [1, 2, 3]
-      .map(
-        (r) =>
-          `<button type="button" class="rank-tab ${r === previewRank ? 'active' : ''} ${r === curRank ? 'owned' : ''}" data-preview-rank="${r}">${r}</button>`,
-      )
-      .join('');
-
+    const rangeDisplay = preview.maxRange > cur.maxRange ? `<span class="val-up">${curRange} → ${prevRange}</span>` : prevRange;
+    const rankTabs = [1, 2, 3].map((r) => `<button type="button" class="rank-tab ${r === previewRank ? 'active' : ''} ${r === curRank ? 'owned' : ''}" data-preview-rank="${r}">${r}</button>`).join('');
     const canUpgrade = !locked && availPts > 0 && curRank < MAX_SPELL_RANK;
-    const upgradeLabel = locked
-      ? `🔒 Unlocks at Lv. ${preview.unlockLevel}`
-      : curRank >= MAX_SPELL_RANK
-        ? `Max Rank (${MAX_SPELL_RANK}/${MAX_SPELL_RANK})`
-        : `Upgrade to Rank ${curRank + 1} (1 SP)`;
-
-    const summonEff = preview.effects.find((e) => e.kind === 'summon');
-    let summonKitHtml = '';
-    if (summonEff && summonEff.kind === 'summon') {
-      const auraDesc = summonEff.passiveAura
-        ? summonEff.passiveAura.kind === 'overgrowth'
-          ? `Overgrowth (Circle ${summonEff.passiveAura.radius}): -${summonEff.passiveAura.value} Guile to enemies inside`
-          : summonEff.passiveAura.kind === 'tidal_renewal'
-            ? `Tidal Renewal (Circle ${summonEff.passiveAura.radius}): allies ending turn inside restore ${summonEff.passiveAura.value}% missing HP`
-            : summonEff.passiveAura.kind === 'draconic_fervor'
-              ? `Draconic Fervor (Circle ${summonEff.passiveAura.radius}): allies inside gain +${summonEff.passiveAura.value}% All Elem`
-              : `${summonEff.passiveAura.kind} (Circle ${summonEff.passiveAura.radius})`
-        : '';
-      const subChips = summonEff.spellIds
-        .map((subId) => {
-          const sub = getScaledSpell(subId, previewRank);
-          if (!sub) return '';
-          const subEl = sub.element === 'neutral' ? NEUTRAL_META : ELEMENTS[sub.element];
-          const subIcon = getSpellIconSvg(sub.id, sub.element, sub.effects);
-          return `
-            <div class="summon-subspell-chip" style="border-color:${subEl.color}66">
-              <span class="summon-subspell-icon">${subIcon}</span>
-              <span><strong>${escapeHtml(sub.name)}</strong> <span class="muted">${sub.apCost} AP</span></span>
-              ${buildDofusSpellTooltip(sub, previewRank, '', undefined, subIcon, subEl.color)}
-            </div>
-          `;
-        })
-        .join('');
-      summonKitHtml = `
-        <div class="craft-section-label">Summon Kit — ${escapeHtml(summonEff.name)}</div>
-        <div class="summon-kit-box">
-          <div class="summon-stats-row">
-            <span>❤ ${summonEff.maxHp} (+45% HP)</span>
-            <span>⚡ ${summonEff.ap} AP</span>
-            <span>🥾 ${summonEff.mp} MP</span>
-            <span>🪝 ${summonEff.baseTackle ?? 10}</span>
-            <span>💨 ${summonEff.baseFlee ?? 10}</span>
-          </div>
-          ${auraDesc ? `<div class="summon-aura-row">🌀 ${escapeHtml(auraDesc)}</div>` : ''}
-          <div class="summon-subspell-list">${subChips}</div>
-        </div>
-      `;
-    }
+    const upgradeLabel = locked ? `🔒 Unlocks at Lv. ${preview.unlockLevel}` : curRank >= MAX_SPELL_RANK ? `Max Rank (${MAX_SPELL_RANK}/${MAX_SPELL_RANK})` : `Upgrade to Rank ${curRank + 1} (1 SP)`;
 
     return `
-      <div class="spell-detail-topbar">
-        <span class="muted">Preview Rank:</span>
-        <div class="rank-tabs">${rankTabs}</div>
-      </div>
+      <div class="spell-detail-topbar"><span class="muted">Preview Rank:</span><div class="rank-tabs">${rankTabs}</div></div>
       <div class="spell-detail-body">
         <div class="spell-detail-head">
           <div class="spell-list-icon lg" style="border-color:${elMeta.color}">${icon}</div>
@@ -2018,37 +1966,14 @@ export class HudView {
             </div>
             <div class="muted" style="margin-top:2px;">${escapeHtml(describeSpellSummary(preview))}</div>
           </div>
-          <div class="spell-detail-cost">
-            <div><strong>${preview.apCost} AP</strong></div>
-            <div class="muted">${rangeDisplay} Rng</div>
-          </div>
+          <div class="spell-detail-cost"><div><strong>${preview.apCost} AP</strong></div><div class="muted">${rangeDisplay} Rng</div></div>
         </div>
-
         <div class="craft-section-label">Effects (Rank ${previewRank})</div>
-        <div class="effect-table">
-          ${renderSpellEffectsHtml(describeSpellEffects(preview, { compare: cur }), 'book')}
-        </div>
-
-        <div class="craft-section-label">Characteristics</div>
-        <div class="char-grid">
-          <div class="char-col">
-            <div class="char-row"><span>Casts / turn</span><strong>${preview.maxCastsPerTurn}${preview.maxCastsPerTarget ? ` (${preview.maxCastsPerTarget}/target)` : ''}</strong></div>
-            <div class="char-row"><span>Cooldown</span><strong>${cdDisplay}</strong></div>
-            <div class="char-row"><span>Area</span><strong>${formatAoELabel(preview.aoe)}</strong></div>
-            <div class="char-row"><span>Target</span><strong>${preview.targetKind}</strong></div>
-          </div>
-          <div class="char-col">
-            <div class="char-row"><span>Line of Sight</span><span class="${preview.requiresLoS ? 'chk-yes' : 'chk-no'}">${preview.requiresLoS ? '✓' : '✗'}</span></div>
-            <div class="char-row"><span>Geometry</span><strong>${preview.rangeType === 'star' ? 'Line + Diag' : preview.rangeType === 'linear' ? 'Linear' : preview.rangeType === 'diagonal' ? 'Diagonal' : 'Any'}${preview.rangeModifiable === false ? ' (Fixed)' : ''}</strong></div>
-            <div class="char-row"><span>Empty cell</span><span class="${preview.targetKind === 'empty' ? 'chk-yes' : 'chk-no'}">${preview.targetKind === 'empty' ? '✓' : '✗'}</span></div>
-            <div class="char-row"><span>R3 Perk</span><strong class="${previewRank >= 3 || curRank >= 3 ? 'ing-ok' : ''}">${escapeHtml(perkLabel)}</strong></div>
-          </div>
-        </div>
-        ${summonKitHtml}
+        <div class="effect-table">${renderSpellEffectsHtml(describeSpellEffects(preview, { compare: cur }), 'book')}</div>
+        ${this.buildSpellCharacteristicsHtml(base, cur, preview, curRank, previewRank)}
+        ${this.buildSummonKitHtml(preview, previewRank)}
       </div>
-      <button type="button" id="btn-upgrade-selected-spell" class="primary forge-submit-btn" ${canUpgrade ? '' : 'disabled'}>
-        ${upgradeLabel}
-      </button>
+      <button type="button" id="btn-upgrade-selected-spell" class="primary forge-submit-btn" ${canUpgrade ? '' : 'disabled'}>${upgradeLabel}</button>
     `;
   }
 
@@ -2083,7 +2008,8 @@ export class HudView {
 
     this.modalEl.querySelectorAll<HTMLElement>('.spell-list-row').forEach((row) => {
       row.addEventListener('click', () => {
-        const sid = row.dataset.spellSelect!;
+        const sid = row.dataset.spellSelect;
+        if (!sid) return;
         this.selectedSpellDetailId = sid;
         this.previewSpellRank = hero.spellRanks?.[sid] ?? 1;
         this.modalEl.querySelectorAll<HTMLElement>('.spell-list-row').forEach((r) => {
@@ -2096,7 +2022,8 @@ export class HudView {
     this.modalEl.querySelectorAll<HTMLButtonElement>('.spell-quick-up').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        const sid = btn.dataset.spellUp!;
+        const sid = btn.dataset.spellUp;
+        if (!sid) return;
         this.cb.onUpgradeSpell(hero.id, sid);
         this.selectedSpellDetailId = sid;
         this.previewSpellRank = hero.spellRanks?.[sid] ?? 1;
@@ -2147,11 +2074,12 @@ export class HudView {
           : '';
         const miniIngs = [
           `<span class="${save.gold >= r.goldCost ? 'ing-ok' : 'ing-miss'}">🪙${r.goldCost}</span>`,
-          ...Object.entries(r.materials).map(([k, req]) => {
-            const id = k as MaterialId;
+          ...Object.entries(r.materials).flatMap(([k, req]) => {
+            const id = parseMaterialId(k);
+            if (!id) return [];
             const have = save.materials[id] ?? 0;
             const ok = have >= (req ?? 0);
-            return `<span class="${ok ? 'ing-ok' : 'ing-miss'}">${MATERIALS[id].icon}${have}/${req}</span>`;
+            return [`<span class="${ok ? 'ing-ok' : 'ing-miss'}">${MATERIALS[id].icon}${have}/${req}</span>`];
           }),
         ].join(' ');
         return `
@@ -2178,18 +2106,19 @@ export class HudView {
     const setDef = item.setId ? ITEM_SETS[item.setId] : null;
 
     const ingSlots = [
-      ...Object.entries(recipe.materials).map(([k, req]) => {
-        const id = k as MaterialId;
+      ...Object.entries(recipe.materials).flatMap(([k, req]) => {
+        const id = parseMaterialId(k);
+        if (!id) return [];
         const needed = (req ?? 0) * qty;
         const have = save.materials[id] ?? 0;
         const ok = have >= needed;
-        return `
+        return [`
           <div class="ing-slot ${ok ? 'ok' : 'miss'}" title="${escapeAttr(MATERIALS[id].name)}">
             <div class="ing-slot-icon">${MATERIALS[id].icon}</div>
             <div class="ing-slot-name">${escapeHtml(MATERIALS[id].name)}</div>
             <div class="ing-slot-qty ${ok ? 'ing-ok' : 'ing-miss'}">${have}/${needed}</div>
           </div>
-        `;
+        `];
       }),
       (() => {
         const needed = recipe.goldCost * qty;
@@ -2338,7 +2267,9 @@ export class HudView {
     const bindRecipeClicks = () => {
       this.modalEl.querySelectorAll<HTMLButtonElement>('.recipe-item').forEach((btn) => {
         btn.addEventListener('click', () => {
-          this.selectedRecipeId = btn.dataset.recipe!;
+          const rec = btn.dataset.recipe;
+          if (!rec) return;
+          this.selectedRecipeId = rec;
           this.forgeQty = 1;
           refreshRecipes();
           refreshCraftTable();
@@ -2363,10 +2294,10 @@ export class HudView {
           if (recipe) {
             const slots = this.modalEl.querySelectorAll<HTMLElement>('.ing-slot');
             const entries = [
-              ...Object.entries(recipe.materials).map(([k, req]) => ({
-                have: save.materials[k as MaterialId] ?? 0,
-                need: (req ?? 0) * this.forgeQty,
-              })),
+              ...Object.entries(recipe.materials).flatMap(([k, req]) => {
+                const id = parseMaterialId(k);
+                return id ? [{ have: save.materials[id] ?? 0, need: (req ?? 0) * this.forgeQty }] : [];
+              }),
               { have: save.gold, need: recipe.goldCost * this.forgeQty },
             ];
             slots.forEach((slot, i) => {
@@ -2416,25 +2347,33 @@ export class HudView {
     };
 
     this.modalEl.querySelector<HTMLInputElement>('#forge-recipe-search')?.addEventListener('input', (e) => {
-      this.forgeRecipeSearch = (e.target as HTMLInputElement).value;
-      refreshRecipes();
+      if (e.target instanceof HTMLInputElement) {
+        this.forgeRecipeSearch = e.target.value;
+        refreshRecipes();
+      }
     });
     this.modalEl.querySelector<HTMLSelectElement>('#forge-recipe-set')?.addEventListener('change', (e) => {
-      this.forgeRecipeSet = (e.target as HTMLSelectElement).value as 'all' | SetId;
-      refreshRecipes();
+      if (e.target instanceof HTMLSelectElement) {
+        this.forgeRecipeSet = parseSetFilter(e.target.value);
+        refreshRecipes();
+      }
     });
     this.modalEl.querySelector<HTMLSelectElement>('#forge-recipe-sort')?.addEventListener('change', (e) => {
-      this.forgeRecipeSort = (e.target as HTMLSelectElement).value as 'set' | 'name' | 'rarity' | 'gold';
-      refreshRecipes();
+      if (e.target instanceof HTMLSelectElement && isOneOf(e.target.value, FORGE_RECIPE_SORTS)) {
+        this.forgeRecipeSort = e.target.value;
+        refreshRecipes();
+      }
     });
     this.modalEl.querySelector<HTMLInputElement>('#forge-craftable-only')?.addEventListener('change', (e) => {
-      this.forgeCraftableOnly = (e.target as HTMLInputElement).checked;
-      refreshRecipes();
+      if (e.target instanceof HTMLInputElement) {
+        this.forgeCraftableOnly = e.target.checked;
+        refreshRecipes();
+      }
     });
 
     this.modalEl.querySelectorAll<HTMLButtonElement>('.mini-tab[data-inv-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.forgeInvTab = btn.dataset.invTab as 'all' | 'gear' | 'resources';
+        if (isOneOf(btn.dataset.invTab, FORGE_INV_TABS)) this.forgeInvTab = btn.dataset.invTab;
         this.modalEl.querySelectorAll<HTMLButtonElement>('.mini-tab[data-inv-tab]').forEach((x) => {
           x.classList.toggle('active', x.dataset.invTab === this.forgeInvTab);
         });
@@ -2442,12 +2381,16 @@ export class HudView {
       });
     });
     this.modalEl.querySelector<HTMLInputElement>('#forge-inv-search')?.addEventListener('input', (e) => {
-      this.forgeInvSearch = (e.target as HTMLInputElement).value;
-      refreshInventory();
+      if (e.target instanceof HTMLInputElement) {
+        this.forgeInvSearch = e.target.value;
+        refreshInventory();
+      }
     });
     this.modalEl.querySelector<HTMLSelectElement>('#forge-inv-sort')?.addEventListener('change', (e) => {
-      this.forgeInvSort = (e.target as HTMLSelectElement).value as 'rarity' | 'name' | 'slot';
-      refreshInventory();
+      if (e.target instanceof HTMLSelectElement && isOneOf(e.target.value, FORGE_INV_SORTS)) {
+        this.forgeInvSort = e.target.value;
+        refreshInventory();
+      }
     });
 
     const countEl = this.modalEl.querySelector('#forge-recipe-count');
@@ -2614,7 +2557,10 @@ export class HudView {
     this.modalEl.querySelector('#m-retreat-map')?.addEventListener('click', () => this.cb.onRetreatDungeon());
     if (!readOnly) {
       this.modalEl.querySelectorAll<SVGGElement>('.map-node.available').forEach((g) => {
-        g.addEventListener('click', () => this.cb.onSelectMapNode(g.dataset.node!));
+        g.addEventListener('click', () => {
+          const node = g.dataset.node;
+          if (node) this.cb.onSelectMapNode(node);
+        });
       });
     }
   }
@@ -2835,6 +2781,16 @@ export interface TileInspectInfo {
   lines: string[];
 }
 
+const HAZARD_INFO_MAP: Record<NonNullable<CombatState['biomeHazardKind']>, { title: string; accent: string; line: string }> = {
+  briar: { title: 'Briar', accent: '#65a30d', line: 'Costs 2 MP to enter.' },
+  acid: { title: 'Acid Pool', accent: '#84cc16', line: 'On enter: 6% max HP Water damage + Poison (1t).' },
+  slag: { title: 'Molten Slag', accent: '#f97316', line: 'End of turn: 8% max HP Fire damage.' },
+  chill: { title: 'Frost Tile', accent: '#38bdf8', line: 'On enter: -1 MP (1t).' },
+  fissure: { title: 'Fissure', accent: '#a855f7', line: 'Push into void deals +50% collision damage.' },
+  roots: { title: 'Tangled Roots', accent: '#22c55e', line: '+1 MP & +1 AP tackle penalty while locked.' },
+  blight: { title: 'Blight', accent: '#eab308', line: 'End of turn: Vulnerable (+20% dmg taken, 1t).' },
+};
+
 export function getTileInspectInfo(state: CombatState, pos: GridPos): TileInspectInfo | null {
   const tile = state.tiles[pos.y]?.[pos.x];
   const lines: string[] = [];
@@ -2846,49 +2802,10 @@ export function getTileInspectInfo(state: CombatState, pos: GridPos): TileInspec
     accent = '#a16207';
     lines.push('Costs 2 MP to enter.');
   } else if (tile === 'hazard') {
-    switch (state.biomeHazardKind) {
-      case 'briar':
-        title = 'Briar';
-        accent = '#65a30d';
-        lines.push('Costs 2 MP to enter.');
-        break;
-      case 'acid':
-        title = 'Acid Pool';
-        accent = '#84cc16';
-        lines.push('On enter: 6% max HP Water damage + Poison (1t).');
-        break;
-      case 'slag':
-        title = 'Molten Slag';
-        accent = '#f97316';
-        lines.push('End of turn: 8% max HP Fire damage.');
-        break;
-      case 'chill':
-        title = 'Frost Tile';
-        accent = '#38bdf8';
-        lines.push('On enter: -1 MP (1t).');
-        break;
-      case 'fissure':
-        title = 'Fissure';
-        accent = '#a855f7';
-        lines.push('Push into void deals +50% collision damage.');
-        break;
-      case 'roots':
-        title = 'Tangled Roots';
-        accent = '#22c55e';
-        lines.push('+1 MP & +1 AP tackle penalty while locked.');
-        break;
-      case 'blight':
-        title = 'Blight';
-        accent = '#eab308';
-        lines.push('End of turn: Vulnerable (+20% dmg taken, 1t).');
-        break;
-      case undefined:
-      default:
-        title = 'Hazard Tile';
-        accent = '#f97316';
-        lines.push('Special biome hazard.');
-        break;
-    }
+    const info = state.biomeHazardKind ? HAZARD_INFO_MAP[state.biomeHazardKind] : undefined;
+    title = info?.title ?? 'Hazard Tile';
+    accent = info?.accent ?? '#f97316';
+    lines.push(info?.line ?? 'Special biome hazard.');
   } else if (tile === 'water') {
     title = 'Water';
     accent = '#38bdf8';
