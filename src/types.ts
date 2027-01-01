@@ -177,7 +177,8 @@ export type StatusKind =
   | 'overclock_explode'
   | 'marked'
   | 'push_immune'
-  | 'spell_parry';
+  | 'spell_parry'
+  | 'undying';
 export type ZoneKind = 'glyph' | 'trap' | 'puddle';
 
 export type BuffStat =
@@ -351,6 +352,7 @@ export type SpellEffect =
       bonusDmgIfCarrying?: number;
       bonusDmgIfTaunted?: number;
       bonusBackstabPct?: number;
+      bonusDmgPerBuffSource?: { sourceId: string; amount: number };
     }
   | { kind: 'heal'; amount: number; element?: ElementId; target: 'ally' | 'self' | 'any' | 'summon' }
   | {
@@ -362,14 +364,18 @@ export type SpellEffect =
       bonusPerCharge?: number;
       bonusPerMissingHpPct?: number;
       bonusPerEnemyHit?: number;
+      maxHpPct?: number;
+      requireEnemyHit?: boolean;
+      perEnemyHit?: boolean;
     }
   | { kind: 'activate_aura'; auraKind: AuraKind; radius: number; value: number; duration: number }
   | { kind: 'cleanse'; count: number; target: 'ally' | 'self' | 'any' | 'summon' }
-  | { kind: 'push'; tiles: number; diagonalTiles?: number; target: 'enemy' | 'any'; pushFromCenter?: boolean }
+  | { kind: 'push'; tiles: number; diagonalTiles?: number; target: 'enemy' | 'any'; pushFromCenter?: boolean; excludeSelf?: boolean }
   | { kind: 'pull'; tiles: number; target: 'enemy' | 'any'; pullToCenter?: boolean }
   | { kind: 'self_push'; tiles: number; diagonalTiles?: number }
   | { kind: 'charge'; target: 'enemy'; damageAmount: number; element: ElementId; shieldAmount?: number }
   | { kind: 'swap'; target: 'unit' | 'ally' | 'enemy' | 'summon' }
+  | { kind: 'symmetrical_swap'; target: 'unit' }
   | { kind: 'transpose' }
   | { kind: 'recall' }
   | { kind: 'leash'; duration: number }
@@ -416,6 +422,11 @@ export type SpellEffect =
       duration: number;
       target: 'ally' | 'self' | 'any' | 'summon' | 'non_summon_ally' | 'enemy';
       excludeSelf?: boolean;
+      sourceId?: string;
+      maxStacks?: number;
+      replaceBySource?: boolean;
+      stealPerEnemyHit?: boolean;
+      missingHpBonus?: number;
     }
   | {
       kind: 'status';
@@ -665,6 +676,7 @@ export interface Buff {
   stat: BuffStat;
   amount: number;
   turnsLeft: number;
+  sourceId?: string;
 }
 
 export interface ShieldEntry {

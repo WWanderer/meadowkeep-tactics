@@ -61,6 +61,7 @@ export function formatStatusEffectText(status: StatusKind, value: number, elemen
   if (status === 'marked') return `Marked (+${value}% crit dmg & enables guaranteed crit)`;
   if (status === 'push_immune') return 'Immune to push and pull';
   if (status === 'spell_parry') return 'Next hit received grants +1 Arcane Charge';
+  if (status === 'undying') return 'Undying (lethal damage clamps HP to 1)';
   return assertNever(status);
 }
 
@@ -102,6 +103,7 @@ function statusProseName(status: StatusKind, element?: ElementId, escalating?: b
   if (status === 'marked') return 'mark';
   if (status === 'push_immune') return 'push immunity';
   if (status === 'spell_parry') return 'spell parry';
+  if (status === 'undying') return 'undying state';
   return assertNever(status);
 }
 
@@ -175,6 +177,8 @@ const CORE_PROSE_HANDLERS: Partial<{ [K in SpellEffect['kind']]: (e: Extract<Spe
   heal: (e) => `heals ${targetPhrase(e.target)}${e.element ? ` with ${ELEMENTS[e.element].name}` : ''}`,
   shield: (e) => {
     const mods: string[] = [];
+    if (e.maxHpPct) mods.push(e.perEnemyHit ? 'per enemy hit based on max HP' : 'based on max HP');
+    if (e.requireEnemyHit && !e.perEnemyHit) mods.push('if an enemy takes damage');
     if (e.bonusPerCharge) mods.push('scaled by Arcane Charges');
     if (e.bonusPerMissingHpPct) mods.push('scaled by missing HP');
     const who = e.excludeSelf ? `other ${targetPhrase(e.target)}` : targetPhrase(e.target);
@@ -183,7 +187,11 @@ const CORE_PROSE_HANDLERS: Partial<{ [K in SpellEffect['kind']]: (e: Extract<Spe
   activate_aura: (e) => `activates a moving ${AURA_PROSE_NAMES[e.auraKind] ?? 'Sanctuary'} aura`,
   cleanse: (e) => `cleanses debuffs from ${targetPhrase(e.target)}`,
   charge: (e) => `charges to an enemy dealing ${ELEMENTS[e.element].name} damage${e.shieldAmount ? ' and gaining shield' : ''}`,
-  buff: (e) => `${e.amount < 0 ? 'reduces' : 'boosts'} ${buffStatName(e.stat)} on ${targetPhrase(e.target)}`,
+  buff: (e) => e.stealPerEnemyHit
+    ? `steals ${buffStatName(e.stat)} from enemies hit`
+    : e.missingHpBonus
+      ? `boosts ${buffStatName(e.stat)} on ${targetPhrase(e.target)} scaled by missing HP`
+      : `${e.amount < 0 ? 'reduces' : 'boosts'} ${buffStatName(e.stat)} on ${targetPhrase(e.target)}`,
   status: (e) => {
     const base = `inflicts ${statusProseName(e.status, e.element, e.escalating)} on ${targetPhrase(e.target)}`;
     return e.initialTurnsActive ? `${base} starting at an escalated stage` : base;
@@ -205,6 +213,7 @@ const EFFECT_PROSE_MAP: { [K in SpellEffect['kind']]: (e: Extract<SpellEffect, {
   self_push: (e) => e.diagonalTiles ? 'pushes the caster backward along lines or diagonals' : 'pushes the caster backward',
   pull: (e) => e.pullToCenter ? `pulls ${targetPhrase(e.target)} toward center` : `pulls ${targetPhrase(e.target)} closer`,
   swap: (e) => `swaps positions with ${targetPhrase(e.target)}`,
+  symmetrical_swap: () => 'teleports symmetrically across the target (swaps if occupied)',
   transpose: () => 'swaps owned summons or a summon with the caster',
   recall: () => 'destroys an owned summon to refund half its remaining cooldown (or half AP cost)',
   leash: () => 'marks a unit so owner summons prioritize it',
@@ -240,6 +249,7 @@ function callCoreProse(e: SpellEffect): string | null {
   if (e.kind === 'self_push') return EFFECT_PROSE_MAP.self_push(e);
   if (e.kind === 'pull') return EFFECT_PROSE_MAP.pull(e);
   if (e.kind === 'swap') return EFFECT_PROSE_MAP.swap(e);
+  if (e.kind === 'symmetrical_swap') return EFFECT_PROSE_MAP.symmetrical_swap(e);
   if (e.kind === 'transpose') return EFFECT_PROSE_MAP.transpose(e);
   if (e.kind === 'recall') return EFFECT_PROSE_MAP.recall(e);
   return null;
@@ -368,6 +378,7 @@ function describeDamageLine(e: Extract<SpellEffect, { kind: 'damage' }>, c: Spel
   if (e.bonusDmgPerDebuffPct) subLines.push(`+${e.bonusDmgPerDebuffPct}% dmg per debuff on target`);
   if (e.bonusDmgIfThrownThisTurn) subLines.push(`+${e.bonusDmgIfThrownThisTurn} bonus dmg if target was thrown this turn`);
   if (e.bonusDmgIfCarrying) subLines.push(`+${e.bonusDmgIfCarrying} bonus dmg while carrying a unit`);
+  if (e.bonusDmgPerBuffSource) subLines.push(`+${e.bonusDmgPerBuffSource.amount} base dmg per active stack`);
   return {
     kind: 'effect',
     icon: meta.icon,
@@ -398,12 +409,16 @@ function describePlaceZoneLine(e: Extract<SpellEffect, { kind: 'place_zone' }>, 
 
 function describeShieldLine(e: Extract<SpellEffect, { kind: 'shield' }>, c: SpellEffect | undefined, aoeLabel: string): EffectLine {
   const subLines: string[] = [];
+  if (e.requireEnemyHit && !e.perEnemyHit) subLines.push('Only if at least 1 enemy takes damage');
   if (e.bonusPerCharge) subLines.push(`+${e.bonusPerCharge} Shield per Arcane Charge held`);
   if (e.bonusPerMissingHpPct) subLines.push(`Up to +${e.bonusPerMissingHpPct} Shield at low HP`);
+  const html = e.maxHpPct
+    ? `+${val(e.maxHpPct, c?.kind === 'shield' ? c.maxHpPct : undefined, '%')} max HP Shield${e.perEnemyHit ? ' per enemy hit' : ''} (${e.target})${e.duration ? ` (${e.duration}t)` : ''}`
+    : `+${val(e.amount, c?.kind === 'shield' ? c.amount : undefined)} Shield (${e.target})${e.duration ? ` (${e.duration}t)` : ''}`;
   return {
     kind: 'effect',
     icon: '🛡️',
-    html: `+${val(e.amount, c?.kind === 'shield' ? c.amount : undefined)} Shield (${e.target})${e.duration ? ` (${e.duration}t)` : ''}`,
+    html,
     aoeLabel,
     subLines: subLines.length > 0 ? subLines : undefined,
   };
@@ -415,7 +430,17 @@ function describeBuffLine(e: Extract<SpellEffect, { kind: 'buff' }>, c: SpellEff
     ? `${escapeHtml(buffLabel(e.stat, cAmt))} → <span class="val-up">${escapeHtml(buffLabel(e.stat, e.amount))}</span>`
     : escapeHtml(buffLabel(e.stat, e.amount));
   const dur = val(e.duration, c?.kind === 'buff' ? c.duration : undefined, 't');
-  return { kind: 'effect', icon: e.amount < 0 ? '🔻' : '⚡', html: `${label} for ${dur} (${e.target})`, aoeLabel };
+  const subLines: string[] = [];
+  if (e.stealPerEnemyHit) subLines.push('Steals per enemy hit; recasting overrides previous boost');
+  if (e.missingHpBonus) subLines.push(`+${val(e.missingHpBonus, c?.kind === 'buff' ? c.missingHpBonus : undefined)} max bonus at 25% HP (snapshotted on cast)`);
+  if (e.maxStacks) subLines.push(`Stacks up to ${e.maxStacks}×`);
+  return {
+    kind: 'effect',
+    icon: e.amount < 0 ? '🔻' : '⚡',
+    html: `${label} for ${dur} (${e.target})`,
+    aoeLabel,
+    subLines: subLines.length > 0 ? subLines : undefined,
+  };
 }
 
 function describeStatusLine(e: Extract<SpellEffect, { kind: 'status' }>, c: SpellEffect | undefined, aoeLabel: string): EffectLine {
@@ -467,6 +492,7 @@ function describeSimpleEffectLine(e: SpellEffect, c: SpellEffect | undefined, ao
 
 function describeUtilityEffectLine(e: SpellEffect, aoeLabel: string): EffectLine | null {
   if (e.kind === 'swap') return { kind: 'effect', icon: '🔄', html: `Swaps positions with target (${e.target})`, aoeLabel };
+  if (e.kind === 'symmetrical_swap') return { kind: 'effect', icon: '🔄', html: 'Teleports symmetrically across target (swaps if occupied)', aoeLabel };
   if (e.kind === 'transpose') return { kind: 'effect', icon: '🔄', html: 'Select 2 owned summons (or 1 summon and self) to <strong>swap positions</strong>', aoeLabel };
   if (e.kind === 'recall') return { kind: 'effect', icon: '↩️', html: 'Destroys own summon; refunds <strong>half remaining CD</strong> (or half AP cost if 0t)', aoeLabel };
   if (e.kind === 'leash') return { kind: 'effect', icon: '🎯', html: `Marks target for <strong>${e.duration}t</strong> (summons prioritize it)`, aoeLabel };

@@ -304,7 +304,7 @@ describe('Task 2: 12 classes × 20 spells (240 spells) & symmetry', () => {
       const neutralCount = h.spellIds.filter((sid) => SPELLS[sid].element === 'neutral').length;
       expect(neutralCount).toBe(5);
     }
-    expect(counts).toEqual({ earth: 5, wind: 6, fire: 6, water: 7, light: 6, dark: 6 });
+    expect(counts).toEqual({ earth: 6, wind: 6, fire: 6, water: 7, light: 6, dark: 5 });
     for (const tpl of Object.values(ENEMIES)) {
       for (const sid of tpl.spellIds) {
         expect(SPELLS[sid], `Missing enemy spell ${sid} on ${tpl.kind}`).toBeDefined();
@@ -434,7 +434,7 @@ describe('Task 3: monsters, grade variance, AI & 52 items', () => {
 
     state.activeIndex = state.turnOrder.indexOf(brawler.id);
     brawler.ap = 6;
-    const prev = previewSpellEffect(state, brawler, SPELLS.berserker_blood_cleave, enemy.pos);
+    const prev = previewSpellEffect(state, brawler, SPELLS.berserker_cinder_leech, enemy.pos);
     expect(prev.length).toBe(1);
     expect(moveUnit(state, brawler.id, { x: 3, y: 4 }).ok).toBe(true);
 
@@ -483,19 +483,19 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     hero.pos = { x: 2, y: 2 };
     hero.level = 1;
     enemy.pos = { x: 3, y: 2 };
-    enemy.hp = 30;
+    enemy.hp = 15;
     enemy.maxHp = 100;
     enemy.shield = 0;
-    enemy.res.wind = 0;
+    enemy.res.fire = 0;
     startCombat(state);
     state.activeIndex = state.turnOrder.indexOf(hero.id);
     hero.ap = 6;
 
-    const previews = previewSpellEffect(state, hero, SPELLS.berserker_tempest_rush, enemy.pos);
+    const previews = previewSpellEffect(state, hero, SPELLS.berserker_searing_sweep, enemy.pos);
     expect(previews.length).toBe(1);
     expect(previews[0].unitId).toBe(enemy.id);
     expect(previews[0].push?.collided).toBe(true);
-    expect(previews[0].push?.collisionDamage).toBe(calcCollisionDamage(2, 1, 1, false));
+    expect(previews[0].push?.collisionDamage).toBe(calcCollisionDamage(1, 1, 1, false));
     expect(previews[0].isLethal).toBe(true);
     expect(previews[0].label).toContain('💀');
   });
@@ -555,8 +555,8 @@ describe('restored regression tests (combat, zones, blessings, maps, classes)', 
     state.activeIndex = state.turnOrder.indexOf(berserker.id);
     berserker.ap = 6;
     berserker.mp = 4;
-    expect(castSpell(state, berserker.id, 'berserker_reckless_leap', { x: 2, y: 4 }).ok).toBe(true);
-    expect(berserker.ap).toBe(4); // only 2 AP spell cost, no lock tax
+    expect(castSpell(state, berserker.id, 'berserker_vortex_leap', { x: 2, y: 4 }).ok).toBe(true);
+    expect(berserker.ap).toBe(3); // only 3 AP spell cost, no lock tax
 
     enemy.pos = { x: 7, y: 8 };
     enemy.flee = 10;
@@ -1244,25 +1244,26 @@ describe('Doc 03: new classes & 7 engine primitives', () => {
     archer.pos = { x: 6, y: 5 };
     enemy.pos = { x: 7, y: 5 };
 
-    // 1. Berserker missing-HP passive caps at 25% HP (+45% dmg, -30% taken)
+    // 1. Berserker missing-HP passive caps at 25% HP (+33% final dmg dealt, -33% final dmg taken)
     berserker.hp = berserker.maxHp;
     expect(getBerserkerPassive(berserker)).toEqual({ dmgBonusPct: 0, dmgReductionPct: 0 });
     berserker.hp = Math.round(berserker.maxHp * 0.25);
-    expect(getBerserkerPassive(berserker)).toEqual({ dmgBonusPct: 0.45, dmgReductionPct: 0.3 });
+    expect(getBerserkerPassive(berserker)).toEqual({ dmgBonusPct: 0.33, dmgReductionPct: 0.33 });
     berserker.res.fire = 0;
-    expect(getEffectiveRes(berserker, 'fire')).toBe(30);
+    expect(getEffectiveRes(berserker, 'fire')).toBe(0);
     berserker.hp = 1;
-    expect(getBerserkerPassive(berserker)).toEqual({ dmgBonusPct: 0.45, dmgReductionPct: 0.3 });
+    expect(getBerserkerPassive(berserker)).toEqual({ dmgBonusPct: 0.33, dmgReductionPct: 0.33 });
 
-    // 2. Self-HP cost bypasses shield and clamps at 1 HP; Blood Pact adds +25% dmg_pct
+    // 2. Self-HP cost bypasses shield and clamps at 25% max HP; Infernal Pyre adds +20% all_elem
+    const floorHp = Math.ceil(berserker.maxHp * 0.25);
     berserker.shield = 50;
-    berserker.hp = 5;
+    berserker.hp = floorHp + 3;
     berserker.ap = 6;
     state.activeIndex = state.turnOrder.indexOf(berserker.id);
-    expect(castSpell(state, berserker.id, 'berserker_blood_pact', berserker.pos).ok).toBe(true);
-    expect(berserker.hp).toBe(1);
+    expect(castSpell(state, berserker.id, 'berserker_infernal_pyre', { x: berserker.pos.x + 1, y: berserker.pos.y }).ok).toBe(true);
+    expect(berserker.hp).toBe(floorHp);
     expect(berserker.shield).toBe(50);
-    expect(berserker.buffs.some((b) => b.stat === 'dmg_pct' && b.amount === 25)).toBe(true);
+    expect(berserker.buffs.some((b) => b.stat === 'all_elem' && b.amount === 20)).toBe(true);
 
     // 3. Paladin Auras: Protection / Dread / Sanctuary + replacing previous aura
     paladin.pos = { x: 4, y: 5 };

@@ -65,8 +65,8 @@ export function getBerserkerPassive(unit: CombatUnit): { dmgBonusPct: number; dm
   }
   const missingRatio = Math.max(0, Math.min(1, (1 - unit.hp / Math.max(1, unit.maxHp)) / 0.75));
   return {
-    dmgBonusPct: Math.round(missingRatio * 45) / 100,
-    dmgReductionPct: Math.round(missingRatio * 30) / 100,
+    dmgBonusPct: Math.round(missingRatio * 33) / 100,
+    dmgReductionPct: Math.round(missingRatio * 33) / 100,
   };
 }
 
@@ -74,7 +74,7 @@ export function getEffectiveDamageBonusPct(unit: CombatUnit): number {
   const buffSum = unit.buffs
     .filter((b) => b.stat === 'dmg_pct')
     .reduce((sum, b) => sum + b.amount / 100, 0);
-  return unit.damageBonusPct + getBerserkerPassive(unit).dmgBonusPct + buffSum;
+  return unit.damageBonusPct + buffSum;
 }
 
 export function getAuraDamageDealtMult(state: CombatState, attacker: CombatUnit): number {
@@ -87,7 +87,7 @@ export function getAuraDamageDealtMult(state: CombatState, attacker: CombatUnit)
       }
     }
   }
-  return Math.max(0.5, 1 - maxDread / 100);
+  return Math.max(0.5, 1 - maxDread / 100) * (1 + getBerserkerPassive(attacker).dmgBonusPct);
 }
 
 export function getAuraDamageTakenMult(state: CombatState, target: CombatUnit): number {
@@ -100,7 +100,7 @@ export function getAuraDamageTakenMult(state: CombatState, target: CombatUnit): 
       }
     }
   }
-  return 1 - maxProt / 100;
+  return (1 - maxProt / 100) * (1 - getBerserkerPassive(target).dmgReductionPct);
 }
 
 export function getAuraGuilePenalty(state: CombatState, unit: CombatUnit): number {
@@ -281,8 +281,13 @@ export function cleanupOwnerSummons(state: CombatState, deadOwnerId: string, eve
 
 export function cleanseNegativeStatus(unit: CombatUnit, count: number, state?: CombatState): number {
   let removed = 0;
-  while (removed < count && unit.statuses.length > 0) {
-    const first = unit.statuses.shift();
+  let i = 0;
+  while (removed < count && i < unit.statuses.length) {
+    if (unit.statuses[i].kind === 'undying') {
+      i += 1;
+      continue;
+    }
+    const [first] = unit.statuses.splice(i, 1);
     if (first?.kind === 'grappled' && state) {
       clearGrappleLink(state, unit);
     }
@@ -304,6 +309,7 @@ export function statusLabel(kind: StatusKind, value: number, element?: ElementId
   if (kind === 'marked') return `Marked (+${value}% crit)`;
   if (kind === 'push_immune') return 'Unmovable';
   if (kind === 'spell_parry') return 'Spell Parry';
+  if (kind === 'undying') return 'Undying';
   return `-${value} MP`;
 }
 
@@ -320,6 +326,7 @@ export function statusColor(kind: StatusKind, element?: ElementId): string {
   if (kind === 'marked') return '#e11d48';
   if (kind === 'push_immune') return '#78716c';
   if (kind === 'spell_parry') return '#818cf8';
+  if (kind === 'undying') return '#ef4444';
   return '#06b6d4';
 }
 
@@ -352,8 +359,7 @@ export function getEffectiveRes(unit: CombatUnit, element: ElementId): number {
   const buffSum = unit.buffs
     .filter((b) => b.stat === resKey || b.stat === 'all_res')
     .reduce((sum, b) => sum + b.amount, 0);
-  const berserkerRes = Math.round(getBerserkerPassive(unit).dmgReductionPct * 100);
-  const raw = (unit.res?.[element] ?? 0) + buffSum + berserkerRes;
+  const raw = (unit.res?.[element] ?? 0) + buffSum;
   return unit.team === 'player' ? Math.min(PLAYER_RES_CAP, raw) : raw;
 }
 
@@ -935,7 +941,12 @@ export function applyDamageToUnit(
   const remaining = amount - shieldAbsorbed;
   const prevHp = unit.hp;
   unit.hp = Math.max(0, unit.hp - remaining);
-  const hpLost = prevHp - unit.hp;
+  let clampedUndying = false;
+  if (unit.hp <= 0 && hasStatus(unit, 'undying')) {
+    unit.hp = 1;
+    clampedUndying = true;
+  }
+  const hpLost = Math.max(0, prevHp - unit.hp);
 
   events.push({
     type: 'damage',
@@ -947,6 +958,9 @@ export function applyDamageToUnit(
     pos: { ...unit.pos },
     isCrit,
   });
+  if (clampedUndying) {
+    events.push({ type: 'buff', unitId: unit.id, label: 'Undying!', pos: { ...unit.pos } });
+  }
 
   let killed = false;
   if (unit.hp <= 0) {
@@ -2199,6 +2213,10 @@ function previewDamageOnTarget(
   if (eff.bonusDmgPerDebuffPct && target.statuses.length > 0) {
     baseAmt = Math.round(baseAmt * (1 + (eff.bonusDmgPerDebuffPct * target.statuses.length) / 100));
   }
+  if (eff.bonusDmgPerBuffSource) {
+    const stacks = caster.buffs.filter((b) => b.sourceId === eff.bonusDmgPerBuffSource!.sourceId).length;
+    baseAmt += stacks * eff.bonusDmgPerBuffSource.amount;
+  }
   const elemPct = getEffectiveElemPct(caster, eff.element) + getAuraElemBonus(state, caster);
   const effRes = getEffectiveRes(target, eff.element);
   const rawDmg = calcElementalDamage(
@@ -2306,6 +2324,8 @@ function previewSupportOrStatusEffect(
   }
   if (eff.kind === 'swap' && matchesPreviewTarget(eff.target === 'unit' ? 'any' : eff.target, isAlly, target, caster)) {
     ensureEntry(target, '#c084fc').parts.push('Swap');
+  } else if (eff.kind === 'symmetrical_swap' && matchesPreviewTarget('any', isAlly, target, caster)) {
+    ensureEntry(target, '#c084fc').parts.push('Flank');
   } else if (eff.kind === 'jump_behind' && !isAlly) {
     ensureEntry(target, '#fb923c').parts.push(`Grapple ${eff.grappleDuration}t`);
   } else if (eff.kind === 'buff' || eff.kind === 'status') {
@@ -2364,15 +2384,42 @@ export function previewSpellEffect(
   };
   const chargesConsumed = spell.chargeConsume ? Math.min(caster.arcaneCharge ?? 0, spell.chargeConsume) : 0;
   const remainingCharges = Math.max(0, (caster.arcaneCharge ?? 0) - chargesConsumed);
+  const enemiesInArea = area
+    .map((p) => getUnitAt(state, p))
+    .filter((u): u is CombatUnit => Boolean(u && u.alive && u.team !== caster.team));
 
   for (const eff of spell.effects) {
     if (eff.kind === 'shield' && eff.target === 'self') {
-      const missingRatio = Math.max(0, Math.min(1, (1 - caster.hp / Math.max(1, caster.maxHp)) / 0.75));
-      const missingBonus = eff.bonusPerMissingHpPct ? Math.round(eff.bonusPerMissingHpPct * missingRatio) : 0;
-      const chargeBonus =
-        (eff.bonusPerCharge ? eff.bonusPerCharge * remainingCharges : 0) +
-        (spell.chargeShieldPerStack ? spell.chargeShieldPerStack * chargesConsumed : 0);
-      ensureEntry(caster, '#5dade2').parts.push(`+${calcScaledShield(eff.amount + missingBonus + chargeBonus, caster.level)}🛡`);
+      if (eff.maxHpPct) {
+        if (eff.requireEnemyHit && enemiesInArea.length === 0) continue;
+        const multCount = eff.perEnemyHit ? enemiesInArea.length : 1;
+        const amt = Math.max(1, Math.round((caster.maxHp * eff.maxHpPct * multCount) / 100));
+        ensureEntry(caster, '#5dade2').parts.push(`+${amt}🛡`);
+      } else {
+        const missingRatio = Math.max(0, Math.min(1, (1 - caster.hp / Math.max(1, caster.maxHp)) / 0.75));
+        const missingBonus = eff.bonusPerMissingHpPct ? Math.round(eff.bonusPerMissingHpPct * missingRatio) : 0;
+        const chargeBonus =
+          (eff.bonusPerCharge ? eff.bonusPerCharge * remainingCharges : 0) +
+          (spell.chargeShieldPerStack ? spell.chargeShieldPerStack * chargesConsumed : 0);
+        ensureEntry(caster, '#5dade2').parts.push(`+${calcScaledShield(eff.amount + missingBonus + chargeBonus, caster.level)}🛡`);
+      }
+      continue;
+    }
+    if (eff.kind === 'buff' && eff.target === 'self') {
+      if (eff.stealPerEnemyHit) {
+        for (const enemy of enemiesInArea) {
+          ensureEntry(enemy, '#f87171').parts.push(buffLabel(eff.stat, -eff.amount));
+        }
+        if (enemiesInArea.length > 0) {
+          ensureEntry(caster, '#f9e79f').parts.push(buffLabel(eff.stat, eff.amount * enemiesInArea.length));
+        }
+      } else {
+        const missingRatio = eff.missingHpBonus
+          ? Math.max(0, Math.min(1, (1 - caster.hp / Math.max(1, caster.maxHp)) / 0.75))
+          : 0;
+        const finalAmt = eff.amount + (eff.missingHpBonus ? Math.round(eff.missingHpBonus * missingRatio) : 0);
+        ensureEntry(caster, finalAmt < 0 ? '#f87171' : '#f9e79f').parts.push(buffLabel(eff.stat, finalAmt));
+      }
       continue;
     }
     if (eff.kind === 'heal' && eff.target === 'self') {
@@ -2852,20 +2899,48 @@ function castHandleCasterMoveOrLink(
   return false;
 }
 
+function pushUnitBuff(
+  unit: CombatUnit,
+  stat: BuffStat,
+  amount: number,
+  duration: number,
+  opts?: { sourceId?: string; maxStacks?: number; replaceBySource?: boolean },
+): void {
+  const { sourceId, maxStacks, replaceBySource } = opts ?? {};
+  if (replaceBySource && sourceId) {
+    unit.buffs = unit.buffs.filter((b) => b.sourceId !== sourceId);
+  } else if (maxStacks && sourceId) {
+    while (unit.buffs.filter((b) => b.sourceId === sourceId).length >= maxStacks) {
+      const idx = unit.buffs.findIndex((b) => b.sourceId === sourceId);
+      if (idx < 0) break;
+      unit.buffs.splice(idx, 1);
+    }
+  }
+  unit.buffs.push({ stat, amount, turnsLeft: duration, ...(sourceId ? { sourceId } : {}) });
+}
+
 function castApplySelfShield(
   caster: CombatUnit,
   spell: Spell,
   eff: Extract<Spell['effects'][number], { kind: 'shield' }>,
   areaUnits: CombatUnit[],
   chargesConsumed: number,
+  enemiesDamaged: number,
   events: CombatEvent[],
 ): void {
-  const missingRatio = Math.max(0, Math.min(1, (1 - caster.hp / Math.max(1, caster.maxHp)) / 0.75));
-  const bonus = Math.round((eff.bonusPerMissingHpPct ?? 0) * missingRatio)
-    + (eff.bonusPerCharge ?? 0) * (caster.arcaneCharge ?? 0)
-    + (spell.chargeShieldPerStack ?? 0) * chargesConsumed
-    + (eff.bonusPerEnemyHit ? areaUnits.filter((u) => u.alive && u.team !== caster.team).length * eff.bonusPerEnemyHit : 0);
-  const amt = calcScaledShield(eff.amount + bonus, caster.level);
+  if (eff.requireEnemyHit && enemiesDamaged <= 0) return;
+  let amt: number;
+  if (eff.maxHpPct) {
+    const multCount = eff.perEnemyHit ? enemiesDamaged : 1;
+    amt = Math.max(1, Math.round((caster.maxHp * eff.maxHpPct * multCount) / 100));
+  } else {
+    const missingRatio = Math.max(0, Math.min(1, (1 - caster.hp / Math.max(1, caster.maxHp)) / 0.75));
+    const bonus = Math.round((eff.bonusPerMissingHpPct ?? 0) * missingRatio)
+      + (eff.bonusPerCharge ?? 0) * (caster.arcaneCharge ?? 0)
+      + (spell.chargeShieldPerStack ?? 0) * chargesConsumed
+      + (eff.bonusPerEnemyHit ? areaUnits.filter((u) => u.alive && u.team !== caster.team).length * eff.bonusPerEnemyHit : 0);
+    amt = calcScaledShield(eff.amount + bonus, caster.level);
+  }
   addShieldToUnit(caster, amt, eff.duration ?? 2, spell.id, spell.name);
   events.push({ type: 'shield', unitId: caster.id, amount: amt, pos: { ...caster.pos } });
 }
@@ -2873,7 +2948,10 @@ function castApplySelfShield(
 function castApplySelfBuffOrCleanse(
   state: CombatState,
   caster: CombatUnit,
+  spell: Spell,
   eff: Extract<Spell['effects'][number], { kind: 'cleanse' | 'buff' }>,
+  areaUnits: CombatUnit[],
+  initialEnemiesCount: number,
   events: CombatEvent[],
 ): void {
   if (eff.kind === 'cleanse') {
@@ -2881,10 +2959,37 @@ function castApplySelfBuffOrCleanse(
     if (removed > 0) events.push({ type: 'buff', unitId: caster.id, label: `Cleansed ${removed}`, pos: { ...caster.pos } });
     return;
   }
-  caster.buffs.push({ stat: eff.stat, amount: eff.amount, turnsLeft: eff.duration });
-  if (eff.stat === 'ap') caster.ap += eff.amount;
-  if (eff.stat === 'mp') caster.mp += eff.amount;
-  events.push({ type: 'buff', unitId: caster.id, label: buffLabel(eff.stat, eff.amount), pos: { ...caster.pos } });
+  if (eff.stealPerEnemyHit) {
+    for (const enemy of areaUnits) {
+      if (!enemy.alive || enemy.team === caster.team) continue;
+      pushUnitBuff(enemy, eff.stat, -eff.amount, eff.duration, { sourceId: eff.sourceId, replaceBySource: true });
+      events.push({ type: 'buff', unitId: enemy.id, label: buffLabel(eff.stat, -eff.amount), pos: { ...enemy.pos } });
+    }
+    if (initialEnemiesCount > 0) {
+      const gained = eff.amount * initialEnemiesCount;
+      pushUnitBuff(caster, eff.stat, gained, eff.duration, { sourceId: eff.sourceId, replaceBySource: true });
+      events.push({ type: 'buff', unitId: caster.id, label: buffLabel(eff.stat, gained), pos: { ...caster.pos } });
+    }
+    return;
+  }
+  const missingRatio = eff.missingHpBonus
+    ? Math.max(0, Math.min(1, (1 - caster.hp / Math.max(1, caster.maxHp)) / 0.75))
+    : 0;
+  const finalAmt = eff.amount + (eff.missingHpBonus ? Math.round(eff.missingHpBonus * missingRatio) : 0);
+  pushUnitBuff(caster, eff.stat, finalAmt, eff.duration, {
+    sourceId: eff.sourceId,
+    maxStacks: eff.maxStacks,
+    replaceBySource: eff.replaceBySource,
+  });
+  if (eff.stat === 'ap') caster.ap += finalAmt;
+  if (eff.stat === 'mp') caster.mp += finalAmt;
+  const linkedDmgEff = eff.sourceId
+    ? spell.effects.find((e) => e.kind === 'damage' && e.bonusDmgPerBuffSource?.sourceId === eff.sourceId)
+    : undefined;
+  const label = linkedDmgEff?.kind === 'damage' && linkedDmgEff.bonusDmgPerBuffSource
+    ? `${buffLabel(eff.stat, finalAmt)}, +${linkedDmgEff.bonusDmgPerBuffSource.amount} Base Dmg`
+    : buffLabel(eff.stat, finalAmt);
+  events.push({ type: 'buff', unitId: caster.id, label, pos: { ...caster.pos } });
 }
 
 function castApplyArcaneCharge(
@@ -2907,6 +3012,8 @@ function castHandleCasterSelfEffect(
   eff: Spell['effects'][number],
   areaUnits: CombatUnit[],
   chargesConsumed: number,
+  enemiesDamaged: number,
+  initialEnemiesCount: number,
   events: CombatEvent[],
 ): boolean {
   if (eff.kind === 'invisibility' && eff.target === 'self') {
@@ -2922,7 +3029,7 @@ function castHandleCasterSelfEffect(
     events.push({ type: 'buff', unitId: caster.id, label: `${auraName} (${eff.duration}t)`, pos: { ...caster.pos } });
     return true;
   }
-  if (eff.kind === 'shield' && eff.target === 'self') { castApplySelfShield(caster, spell, eff, areaUnits, chargesConsumed, events); return true; }
+  if (eff.kind === 'shield' && eff.target === 'self') { castApplySelfShield(caster, spell, eff, areaUnits, chargesConsumed, enemiesDamaged, events); return true; }
   if (eff.kind === 'heal' && eff.target === 'self') {
     const healEl = eff.element ?? (spell.element !== 'neutral' ? spell.element : getBestElement(caster, 'light'));
     const actual = Math.min(caster.maxHp - caster.hp, calcElementalHeal(eff.amount, getEffectiveElemPct(caster, healEl), caster.healBonusPct));
@@ -2930,8 +3037,12 @@ function castHandleCasterSelfEffect(
     events.push({ type: 'heal', unitId: caster.id, amount: actual, element: healEl, pos: { ...caster.pos } });
     return true;
   }
+  if (eff.kind === 'status' && eff.target === 'self') {
+    castHandleStatusOnTarget(state, caster, spell, eff, caster, events);
+    return true;
+  }
   if ((eff.kind === 'cleanse' || eff.kind === 'buff') && eff.target === 'self') {
-    castApplySelfBuffOrCleanse(state, caster, eff, events);
+    castApplySelfBuffOrCleanse(state, caster, spell, eff, areaUnits, initialEnemiesCount, events);
     return true;
   }
   return false;
@@ -2948,6 +3059,8 @@ function castHandleCasterLevelEffect(
   secondTargetPos: GridPos | undefined,
   directTarget: CombatUnit | undefined,
   chargesConsumed: number,
+  enemiesDamaged: number,
+  initialEnemiesCount: number,
   events: CombatEvent[],
 ): boolean {
   if (eff.kind === 'carry' || eff.kind === 'throw') {
@@ -2964,7 +3077,7 @@ function castHandleCasterLevelEffect(
   }
   if (castHandleCasterPuddleOrTrap(state, caster, eff, area, areaUnits, targetPos, events)) return true;
   if (castHandleCasterMoveOrLink(state, caster, eff, targetPos, secondTargetPos, directTarget, events)) return true;
-  return castHandleCasterSelfEffect(state, caster, spell, eff, areaUnits, chargesConsumed, events);
+  return castHandleCasterSelfEffect(state, caster, spell, eff, areaUnits, chargesConsumed, enemiesDamaged, initialEnemiesCount, events);
 }
 
 function applyLinkedDamage(
@@ -3048,6 +3161,10 @@ function computeSpellDamageBase(
     baseAmt = Math.round(baseAmt * (1 + (eff.bonusDmgPerDebuffPct * target.statuses.length) / 100));
   }
   if (eff.bonusBackstabPct && isBackstab(caster, target)) baseAmt = Math.round(baseAmt * (1 + eff.bonusBackstabPct / 100));
+  if (eff.bonusDmgPerBuffSource) {
+    const stacks = caster.buffs.filter((b) => b.sourceId === eff.bonusDmgPerBuffSource!.sourceId).length;
+    baseAmt += stacks * eff.bonusDmgPerBuffSource.amount;
+  }
   return baseAmt;
 }
 
@@ -3060,7 +3177,7 @@ function castHandleDamageOnTarget(
   chargesConsumed: number,
   ambushCrit: boolean,
   events: CombatEvent[],
-): void {
+): boolean {
   const baseAmt = computeSpellDamageBase(caster, spell, eff, target, chargesConsumed);
   const elemPct = getEffectiveElemPct(caster, eff.element) + getAuraElemBonus(state, caster);
   const effRes = getEffectiveRes(target, eff.element);
@@ -3088,12 +3205,13 @@ function castHandleDamageOnTarget(
     tryPhaseStep(state, target, events);
     checkBossThresholdTriggers(state, target, events);
     maybeTriggerBossPhase2(state, target, events);
-    return;
+    return target.team !== caster.team && res.hpLost > 0;
   }
   releaseCarriedOnDeath(state, target);
   triggerPoisonContagionOnDeath(state, target, events);
   handleUnitDeathEffects(state, target, events, false);
   applyOnKillBonuses(caster, spell, critInfo.isCrit, events);
+  return target.team !== caster.team && res.hpLost > 0;
 }
 
 function castHandlePoisonStatus(
@@ -3229,7 +3347,11 @@ function castHandleTargetSupportEffect(
   }
   if (eff.kind === 'buff') {
     if (!matchesPreviewTarget(eff.target, isAlly, target, caster, eff.excludeSelf)) return true;
-    target.buffs.push({ stat: eff.stat, amount: eff.amount, turnsLeft: eff.duration });
+    pushUnitBuff(target, eff.stat, eff.amount, eff.duration, {
+      sourceId: eff.sourceId,
+      maxStacks: eff.maxStacks,
+      replaceBySource: eff.replaceBySource,
+    });
     if (eff.stat === 'ap') target.ap += eff.amount;
     if (eff.stat === 'mp') target.mp += eff.amount;
     events.push({ type: 'buff', unitId: target.id, label: buffLabel(eff.stat, eff.amount), pos: { ...target.pos } });
@@ -3289,8 +3411,35 @@ function castHandleTargetMoveEffect(
     triggerTrapAt(state, target, target.pos, events, 1);
     return true;
   }
+  if (eff.kind === 'symmetrical_swap') {
+    if (!matchesPreviewTarget('any', isAlly, target, caster)) return true;
+    const landing = { x: 2 * target.pos.x - caster.pos.x, y: 2 * target.pos.y - caster.pos.y };
+    if (!inBounds(landing, state.width, state.height) || !isWalkableTile(state.tiles[landing.y][landing.x])) return true;
+    const occupant = getUnitAt(state, landing);
+    if (!occupant) {
+      if (hasStatus(caster, 'grappled') || isImmuneToDisplacement(caster)) return true;
+      const from = { ...caster.pos };
+      caster.pos = { ...landing };
+      syncCarriedPos(state, caster);
+      events.push({ type: 'teleport', unitId: caster.id, from, to: { ...landing } });
+      triggerTrapAt(state, caster, landing, events, 1);
+      triggerPuddlesAtPos(state, caster, landing, events);
+    } else if (occupant.id !== caster.id && canSwapUnits(caster, occupant)) {
+      const cOld = { ...caster.pos };
+      const oOld = { ...occupant.pos };
+      caster.pos = oOld;
+      occupant.pos = cOld;
+      syncCarriedPos(state, caster);
+      syncCarriedPos(state, occupant);
+      events.push({ type: 'teleport', unitId: caster.id, from: cOld, to: oOld }, { type: 'teleport', unitId: occupant.id, from: oOld, to: cOld });
+      triggerTrapAt(state, caster, caster.pos, events, 1);
+      triggerTrapAt(state, occupant, occupant.pos, events, 1);
+    }
+    return true;
+  }
   if (eff.kind === 'jump_behind') { castHandleJumpBehind(state, caster, eff, target, isAlly, events); return true; }
   if (eff.kind !== 'push' && eff.kind !== 'pull') return false;
+  if (eff.kind === 'push' && eff.excludeSelf && target.id === caster.id) return true;
   if (eff.target === 'enemy' && isAlly) return true;
   const isPull = eff.kind === 'pull';
   const isDiag = !isPull && !eff.pushFromCenter && Math.abs(target.pos.x - caster.pos.x) === Math.abs(target.pos.y - caster.pos.y) && target.pos.x !== caster.pos.x;
@@ -3310,25 +3459,26 @@ function castHandleTargetEffect(
   chargesConsumed: number,
   ambushCrit: boolean,
   events: CombatEvent[],
-): void {
-  if (!target.alive) return;
+): boolean {
+  if (!target.alive) return false;
   const isAlly = target.team === caster.team;
   if (eff.kind === 'damage') {
     if (matchesPreviewTarget(eff.target, isAlly, target, caster)) {
-      castHandleDamageOnTarget(state, caster, spell, eff, target, chargesConsumed, ambushCrit, events);
+      return castHandleDamageOnTarget(state, caster, spell, eff, target, chargesConsumed, ambushCrit, events);
     }
-    return;
+    return false;
   }
   if ((eff.kind === 'tick_poisons' || eff.kind === 'spread_poisons') && !isAlly) {
     castHandleTargetPoisonEffect(state, caster, eff, target, events);
-    return;
+    return false;
   }
   if (eff.kind === 'charge' && !isAlly) {
     castHandleChargeOnTarget(state, caster, spell, eff, target, events);
-    return;
+    return false;
   }
-  if (castHandleTargetSupportEffect(state, caster, spell, eff, target, isAlly, chargesConsumed, events)) return;
+  if (castHandleTargetSupportEffect(state, caster, spell, eff, target, isAlly, chargesConsumed, events)) return false;
   castHandleTargetMoveEffect(state, caster, eff, target, targetPos, isAlly, events);
+  return false;
 }
 
 
@@ -3353,8 +3503,10 @@ function validateTransposeCast(
 
 function applySpellSelfHpCost(caster: CombatUnit, spell: Spell, events: CombatEvent[]): void {
   if (!spell.selfHpCostPct || spell.selfHpCostPct <= 0) return;
+  const floorHp = Math.max(1, Math.ceil(caster.maxHp * 0.25));
+  if (caster.hp <= floorHp) return;
   const rawCost = Math.max(1, Math.round((caster.maxHp * spell.selfHpCostPct) / 100));
-  const nextHp = Math.max(1, caster.hp - rawCost);
+  const nextHp = Math.max(floorHp, caster.hp - rawCost);
   const actualLost = Math.max(0, caster.hp - nextHp);
   caster.hp = nextHp;
   if (actualLost > 0) {
@@ -3435,10 +3587,15 @@ export function castSpell(
       return db - da;
     });
 
+  const initialEnemiesCount = areaUnits.filter((u) => u.alive && u.team !== caster.team).length;
+  let enemiesDamaged = 0;
+
   for (const eff of spell.effects) {
-    if (castHandleCasterLevelEffect(state, caster, spell, eff, area, areaUnits, targetPos, secondTargetPos, directTarget, chargesConsumed, events)) continue;
+    if (castHandleCasterLevelEffect(state, caster, spell, eff, area, areaUnits, targetPos, secondTargetPos, directTarget, chargesConsumed, enemiesDamaged, initialEnemiesCount, events)) continue;
     for (const target of areaUnits) {
-      castHandleTargetEffect(state, caster, spell, eff, target, targetPos, chargesConsumed, ambushCrit, events);
+      if (castHandleTargetEffect(state, caster, spell, eff, target, targetPos, chargesConsumed, ambushCrit, events)) {
+        enemiesDamaged += 1;
+      }
     }
   }
   appendEventsToLogGroups(state, events);

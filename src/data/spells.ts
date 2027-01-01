@@ -135,52 +135,58 @@ const tp: SpellEffect = { kind: 'teleport' };
 
 const ALL_SPELLS: Spell[] = [
   // =========================================================================
-  // 1. BRAM — Berserker (Fire / Dark / Wind / Neutral)
+  // 1. BRAM — Berserker (Fire / Earth / Wind / Neutral)
   // =========================================================================
-  // Fire (HP-cost nukes + lifesteal)
-  def('berserker_blood_cleave', 'Blood Cleave', 'fire', 1, 3, 1, 1, 'any', true, 'single', 0, 2, 'enemy', 'slash',
-    [dmg(24, 'fire')], { selfHpCostPct: 10 }),
-  def('berserker_cauterize_fang', 'Cauterize Fang', 'fire', 1, 3, 1, 2, 'any', true, 'single', 0, 2, 'enemy', 'slash',
-    [{ kind: 'damage', amount: 16, element: 'fire', target: 'enemy', lifestealPct: 0.5 }]),
-  def('berserker_crimson_nova', 'Crimson Nova', 'fire', 4, 4, 0, 0, 'any', false, 'circle1', 1, 1, 'self', 'shockwave',
-    [dmg(24, 'fire')], { selfHpCostPct: 10 }),
-  def('berserker_immolation_lunge', 'Immolation Lunge', 'fire', 9, 4, 1, 3, 'linear', true, 'single', 1, 1, 'enemy', 'leap',
-    [chg(24, 'fire'), st('vulnerable', 15, 2)], { selfHpCostPct: 10 }),
-  def('berserker_hemorrhage_pyre', 'Hemorrhage Pyre', 'fire', 15, 5, 1, 3, 'any', true, 'cross1', 2, 1, 'enemy', 'shockwave',
-    [dmg(34, 'fire')], { selfHpCostPct: 15 }),
-  // Dark (Heavy lifesteal + HP-cost)
-  def('berserker_blood_drink', 'Blood Drink', 'dark', 1, 3, 1, 1, 'any', true, 'single', 0, 2, 'enemy', 'slash',
-    [{ kind: 'damage', amount: 17, element: 'dark', target: 'enemy', lifestealPct: 0.6 }]),
-  def('berserker_sanguine_lash', 'Sanguine Lash', 'dark', 1, 3, 1, 3, 'any', true, 'single', 0, 2, 'enemy', 'beam',
-    [{ kind: 'damage', amount: 14, element: 'dark', target: 'enemy', lifestealPct: 0.45 }, pull(1)]),
-  def('berserker_vein_rend', 'Vein Rend', 'dark', 4, 4, 1, 1, 'linear', true, 'hammer', 1, 1, 'enemy', 'slash',
-    [{ kind: 'damage', amount: 24, element: 'dark', target: 'enemy', lifestealPct: 0.35 }], { selfHpCostPct: 10 }),
-  def('berserker_crimson_feast', 'Crimson Feast', 'dark', 9, 4, 0, 0, 'any', false, 'ring1', 1, 1, 'self', 'shockwave',
-    [{ kind: 'damage', amount: 18, element: 'dark', target: 'enemy', lifestealPct: 0.55 }]),
-  def('berserker_exsanguinate', 'Exsanguinate', 'dark', 15, 5, 1, 2, 'any', true, 'single', 2, 1, 'enemy', 'slash',
-    [{ kind: 'damage', amount: 28, element: 'dark', target: 'enemy', lifestealPct: 0.5, bonusDmgBelowHpPct: { pct: 0.5, bonusPct: 35 } }], { selfHpCostPct: 10 }),
-  // Wind (Placement/mobility + self-damage & lifesteal)
-  def('berserker_blood_pull', 'Blood Pull', 'wind', 1, 2, 1, 4, 'linear', true, 'single', 0, 2, 'enemy', 'beam',
-    [pull(3), dmg(10, 'wind')]),
-  def('berserker_gale_reap', 'Gale Reap', 'wind', 1, 3, 1, 2, 'any', true, 'single', 0, 2, 'enemy', 'slash',
-    [{ kind: 'damage', amount: 15, element: 'wind', target: 'enemy', lifestealPct: 0.45 }]),
-  def('berserker_assault_swap', 'Assault Swap', 'wind', 4, 3, 1, 4, 'any', false, 'single', 1, 1, 'unit', 'leap',
-    [swp('unit'), dmg(15, 'wind')]),
-  def('berserker_tempest_rush', 'Tempest Rush', 'wind', 9, 4, 1, 3, 'any', true, 'single', 1, 1, 'enemy', 'shockwave',
-    [dmg(23, 'wind'), push(2)], { selfHpCostPct: 10 }),
-  def('berserker_maelstrom_fury', 'Maelstrom Fury', 'wind', 15, 5, 0, 0, 'any', false, 'circle2', 2, 1, 'self', 'shockwave',
-    [{ kind: 'pull', tiles: 2, target: 'enemy', pullToCenter: true }, { kind: 'damage', amount: 22, element: 'wind', target: 'enemy', lifestealPct: 0.3 }], { selfHpCostPct: 10 }),
-  // Neutral (Self-damage boosts, swap, coagulation)
-  def('berserker_blood_pact', 'Blood Pact', 'neutral', 1, 2, 0, 0, 'any', false, 'single', 2, 1, 'self', 'shield',
-    [buff('dmg_pct', 25, 2, 'self')], { selfHpCostPct: 10 }),
-  def('berserker_transposition', 'Transposition', 'neutral', 2, 2, 1, 5, 'any', false, 'single', 1, 1, 'unit', 'leap',
-    [swp('unit')]),
-  def('berserker_coagulation', 'Coagulation', 'neutral', 6, 2, 0, 0, 'any', false, 'single', 2, 1, 'self', 'shield',
-    [{ kind: 'shield', amount: 12, target: 'self', bonusPerMissingHpPct: 24, duration: 2 }]),
-  def('berserker_reckless_leap', 'Reckless Leap', 'neutral', 12, 2, 1, 3, 'any', false, 'single', 2, 1, 'empty', 'leap',
-    [tp, buff('dmg_pct', 15, 2, 'self')], { selfHpCostPct: 10 }),
-  def('berserker_undying_rage', 'Undying Rage', 'neutral', 18, 3, 0, 0, 'any', false, 'single', 3, 1, 'self', 'shield',
-    [cln(1, 'self'), buff('dmg_pct', 35, 2, 'self'), buff('mp', 1, 2, 'self')], { selfHpCostPct: 10 }),
+  // Fire (Highest raw damage output)
+  def('berserker_cinder_leech', 'Cinder Leech', 'fire', 1, 3, 1, 3, 'any', true, 'single', 0, 2, 'enemy', 'slash',
+    [{ kind: 'damage', amount: 17, element: 'fire', target: 'enemy', lifestealPct: 0.5 }], { rangeModifiable: false }),
+  def('berserker_searing_sweep', 'Searing Sweep', 'fire', 1, 2, 1, 3, 'linear', true, 'staff', 0, 2, 'any', 'slash',
+    [dmg(13, 'fire'), push(1)], { rangeModifiable: false }),
+  def('berserker_crimson_nova', 'Crimson Nova', 'fire', 4, 4, 1, 2, 'any', true, 'circle2', 0, 1, 'any', 'shockwave',
+    [
+      { kind: 'damage', amount: 20, element: 'fire', target: 'enemy', lifestealPct: 0.5 },
+      { kind: 'buff', stat: 'all_elem', amount: 20, duration: 2, target: 'self', sourceId: 'berserker_crimson_nova', replaceBySource: true, stealPerEnemyHit: true },
+    ], { rangeModifiable: false }),
+  def('berserker_thermal_sunder', 'Thermal Sunder', 'fire', 9, 3, 1, 3, 'any', true, 'cross1', 0, 1, 'any', 'shockwave',
+    [dmg(24, 'fire'), resShred('all_res', 15, 2)], { selfHpCostPct: 5, rangeModifiable: false }),
+  def('berserker_infernal_pyre', 'Infernal Pyre', 'fire', 15, 4, 0, 3, 'any', true, 'cross2', 0, 2, 'any', 'shockwave',
+    [dmg(28, 'fire'), buff('all_elem', 20, 2, 'self')], { selfHpCostPct: 10, rangeModifiable: false }),
+  // Earth (Tanky hindrance: shields, resistances, anti-flee)
+  def('berserker_granite_bite', 'Granite Bite', 'earth', 1, 3, 0, 0, 'any', false, 'cross1', 0, 2, 'self', 'slash',
+    [{ kind: 'damage', amount: 16, element: 'earth', target: 'enemy', lifestealPct: 0.5 }], { rangeModifiable: false }),
+  def('berserker_quake_hook', 'Quake Hook', 'earth', 1, 2, 1, 3, 'linear', true, 'staff', 0, 2, 'any', 'beam',
+    [dmg(12, 'earth'), pull(1)], { rangeModifiable: false }),
+  def('berserker_dust_cloud', 'Dust Cloud', 'earth', 4, 3, 1, 2, 'any', true, 'circle2', 1, 1, 'any', 'shockwave',
+    [dmg(18, 'earth'), buff('flee', -20, 2, 'enemy')], { rangeModifiable: false }),
+  def('berserker_ironclad_strike', 'Ironclad Strike', 'earth', 9, 3, 1, 1, 'any', true, 'single', 0, 2, 'enemy', 'slash',
+    [
+      { kind: 'damage', amount: 20, element: 'earth', target: 'enemy', bonusDmgPerBuffSource: { sourceId: 'berserker_ironclad_strike', amount: 5 } },
+      { kind: 'buff', stat: 'all_res', amount: 4, duration: 2, target: 'self', sourceId: 'berserker_ironclad_strike', maxStacks: 3 },
+    ], { rangeModifiable: false }),
+  def('berserker_tectonic_bastion', 'Tectonic Bastion', 'earth', 15, 4, 0, 0, 'any', false, 'circle2', 0, 2, 'self', 'shockwave',
+    [dmg(22, 'earth'), { kind: 'shield', amount: 0, maxHpPct: 5, requireEnemyHit: true, perEnemyHit: true, target: 'self', duration: 2 }], { selfHpCostPct: 10, rangeModifiable: false }),
+  // Wind (High mobility & micro-placement)
+  def('berserker_gale_reaver', 'Gale Reaver', 'wind', 1, 3, 1, 2, 'any', true, 'cross1', 0, 2, 'any', 'slash',
+    [{ kind: 'damage', amount: 16, element: 'wind', target: 'enemy', lifestealPct: 0.5 }], { rangeModifiable: false }),
+  def('berserker_mirror_flank', 'Mirror Flank', 'wind', 1, 2, 1, 2, 'any', true, 'single', 0, 2, 'unit', 'leap',
+    [dmg(13, 'wind'), { kind: 'symmetrical_swap', target: 'unit' }], { rangeModifiable: false }),
+  def('berserker_tempest_switch', 'Tempest Switch', 'wind', 4, 2, 1, 3, 'any', false, 'single', 1, 1, 'unit', 'leap',
+    [swp('unit'), dmg(14, 'wind')], { rangeModifiable: false }),
+  def('berserker_vortex_leap', 'Vortex Leap', 'wind', 9, 3, 1, 3, 'any', false, 'ring1', 1, 1, 'empty', 'leap',
+    [tp, dmg(20, 'wind'), { kind: 'push', tiles: 1, target: 'any', pushFromCenter: true, excludeSelf: true }], { selfHpCostPct: 5, rangeModifiable: false }),
+  def('berserker_cyclone_draw', 'Cyclone Draw', 'wind', 15, 4, 1, 3, 'any', true, 'circle2', 0, 2, 'any', 'shockwave',
+    [dmg(24, 'wind'), { kind: 'pull', tiles: 2, target: 'any' }], { selfHpCostPct: 10, rangeModifiable: false }),
+  // Neutral (Displacement, sustain, low-HP risk/reward)
+  def('berserker_blood_pull', 'Blood Pull', 'neutral', 1, 2, 1, 5, 'linear', true, 'single', 0, 1, 'unit', 'beam',
+    [{ kind: 'pull', tiles: 3, target: 'any' }], { rangeModifiable: false }),
+  def('berserker_transposition', 'Transposition', 'neutral', 2, 2, 1, 5, 'any', false, 'single', 2, 1, 'unit', 'leap',
+    [swp('unit')], { rangeModifiable: false }),
+  def('berserker_coagulation', 'Coagulation', 'neutral', 6, 2, 0, 0, 'any', false, 'single', 3, 1, 'self', 'shield',
+    [{ kind: 'shield', amount: 0, maxHpPct: 15, target: 'self', duration: 2 }, cln(1, 'self')], { rangeModifiable: false }),
+  def('berserker_blood_rage', 'Blood Rage', 'neutral', 12, 2, 0, 0, 'any', false, 'single', 4, 1, 'self', 'shield',
+    [{ kind: 'buff', stat: 'crit_chance', amount: 10, missingHpBonus: 10, duration: 2, target: 'self' }], { rangeModifiable: false }),
+  def('berserker_undying_grit', 'Undying Grit', 'neutral', 18, 2, 0, 0, 'any', false, 'single', 6, 1, 'self', 'shield',
+    [{ kind: 'status', status: 'undying', value: 1, duration: 1, target: 'self' }], { rangeModifiable: false }),
 
   // =========================================================================
   // 2. LINA — Archer (Wind / Fire / Water / Neutral)
@@ -1055,7 +1061,14 @@ export function getScaledSpell(spellId: string, rank = 1): Spell | undefined {
   const mult = clamped === 2 ? 1.2 : perk === '+15% Power' ? 1.55 : 1.4;
 
   const effects = base.effects.map((eff) => {
-    if (eff.kind === 'damage' || eff.kind === 'heal' || eff.kind === 'shield') {
+    if (eff.kind === 'shield') {
+      return {
+        ...eff,
+        amount: Math.round(eff.amount * mult),
+        ...(eff.maxHpPct ? { maxHpPct: Math.round(eff.maxHpPct * mult) } : {}),
+      };
+    }
+    if (eff.kind === 'damage' || eff.kind === 'heal') {
       return { ...eff, amount: Math.round(eff.amount * mult) };
     }
     if (eff.kind === 'charge') {
@@ -1076,6 +1089,7 @@ export function getScaledSpell(spellId: string, rank = 1): Spell | undefined {
       return {
         ...eff,
         amount: Math.round(eff.amount * mult),
+        ...(eff.missingHpBonus ? { missingHpBonus: Math.round(eff.missingHpBonus * mult) } : {}),
         duration: perk === '+1 Turn' ? eff.duration + 1 : eff.duration,
       };
     }

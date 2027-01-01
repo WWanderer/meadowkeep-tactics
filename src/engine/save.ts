@@ -43,15 +43,16 @@ export function createInitialSave(): SaveState {
   };
 }
 
-function migrateHeroOnLoad(hero: Hero, defaultSummonerSpells?: string[]): void {
+function migrateHeroOnLoad(hero: Hero, defaultSpellsByClass: Map<string, string[]>): void {
   hero.charPointsAlloc ??= emptyCharacteristicAlloc();
   hero.charPointsAlloc.tackle ??= 0;
   hero.charPointsAlloc.flee ??= 0;
   hero.spellRanks ??= {};
   hero.equipment ??= {};
-  if (hero.classId !== 'summoner' || !defaultSummonerSpells) return;
+  const defaults = defaultSpellsByClass.get(hero.classId);
+  if (!defaults) return;
   if (!hero.spellIds.some((sid) => !SPELLS[sid])) return;
-  hero.spellIds = [...defaultSummonerSpells];
+  hero.spellIds = [...defaults];
   for (const sid of Object.keys(hero.spellRanks)) {
     if (!SPELLS[sid]) delete hero.spellRanks[sid];
   }
@@ -89,8 +90,8 @@ function isValidParsedSave(parsedRaw: unknown): parsedRaw is Partial<SaveState> 
 
 function hydrateSaveFromParsed(parsed: Partial<SaveState> & { party: Hero[] }): SaveState {
   const roster = Array.isArray(parsed.roster) && parsed.roster.length > 0 ? parsed.roster : parsed.party;
-  const defaultSummonerSpells = createAllHeroes().find((h) => h.classId === 'summoner')?.spellIds;
-  for (const hero of roster) migrateHeroOnLoad(hero, defaultSummonerSpells);
+  const defaultSpellsByClass = new Map(createAllHeroes().map((h) => [h.classId, h.spellIds]));
+  for (const hero of roster) migrateHeroOnLoad(hero, defaultSpellsByClass);
 
   const rosterById = new Map(roster.map((h) => [h.id, h]));
   const rawActive =

@@ -2,7 +2,7 @@ import { type ElementId, emptyCharacteristicAlloc, type Hero, type HeroClassId, 
 import { rollItemInstance } from './items.ts';
 
 export const CLASS_ELEMENTS: Record<HeroClassId, [ElementId, ElementId, ElementId]> = {
-  berserker:  ['fire',  'dark',  'wind'],
+  berserker:  ['fire',  'earth', 'wind'],
   archer:     ['wind',  'fire',  'water'],
   healer:     ['light', 'water', 'wind'],
   paladin:    ['light', 'earth', 'water'],
@@ -17,7 +17,7 @@ export const CLASS_ELEMENTS: Record<HeroClassId, [ElementId, ElementId, ElementI
 };
 
 export const CLASS_INFO: Record<HeroClassId, { title: string; role: string; passive: string }> = {
-  berserker:  { title: 'Berserker', role: 'Bruiser / Life-Drain', passive: 'Sacrifices HP for heavy bursts; lower HP grants bonus damage and resistance.' },
+  berserker:  { title: 'Berserker', role: 'Bruiser / Life-Drain', passive: 'Scales up to +33% final damage dealt and -33% final damage taken at 25% HP; self-damage stops at 25% HP.' },
   archer:     { title: 'Archer', role: 'Long-Range DPS / Control', passive: 'Kites at long range with line/diagonal pushback, traps, and MP drain.' },
   healer:     { title: 'Healer', role: 'Support / Sustain', passive: 'Mends and cleanses allies with dual-purpose Light/Water/Wind spells and glyphs.' },
   paladin:    { title: 'Paladin', role: 'Tank / Aura Support', passive: 'Locks foes with Taunt and projects moving Protection, Dread, or Sanctuary auras.' },
@@ -56,13 +56,13 @@ export function createAllHeroes(): Hero[] {
       charPointsAlloc: emptyCharacteristicAlloc(),
       spellIds: [
         // Fire
-        'berserker_blood_cleave', 'berserker_cauterize_fang', 'berserker_crimson_nova', 'berserker_immolation_lunge', 'berserker_hemorrhage_pyre',
-        // Dark
-        'berserker_blood_drink', 'berserker_sanguine_lash', 'berserker_vein_rend', 'berserker_crimson_feast', 'berserker_exsanguinate',
+        'berserker_cinder_leech', 'berserker_searing_sweep', 'berserker_crimson_nova', 'berserker_thermal_sunder', 'berserker_infernal_pyre',
+        // Earth
+        'berserker_granite_bite', 'berserker_quake_hook', 'berserker_dust_cloud', 'berserker_ironclad_strike', 'berserker_tectonic_bastion',
         // Wind
-        'berserker_blood_pull', 'berserker_gale_reap', 'berserker_assault_swap', 'berserker_tempest_rush', 'berserker_maelstrom_fury',
+        'berserker_gale_reaver', 'berserker_mirror_flank', 'berserker_tempest_switch', 'berserker_vortex_leap', 'berserker_cyclone_draw',
         // Neutral
-        'berserker_blood_pact', 'berserker_transposition', 'berserker_coagulation', 'berserker_reckless_leap', 'berserker_undying_rage',
+        'berserker_blood_pull', 'berserker_transposition', 'berserker_coagulation', 'berserker_blood_rage', 'berserker_undying_grit',
       ],
       equipment: {
         weapon: rollItemInstance('w_wood_gauntlet', 'midpoint'),

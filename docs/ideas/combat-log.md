@@ -1,1 +1,2 @@
-make the spell in the combat log hoverable. When hovered, you can see where on the map it was cast and its zone of action
+- Make the spell in the combat log hoverable. When hovered, you can see where on the map it was cast and its zone of action.
+- Write the duration of effects (e.g. `(2t)`, `(1t)`) in the combat log whenever buffs, debuffs, statuses, or timed shields are applied.
