@@ -2,7 +2,7 @@
 import { Container, Graphics, Text, TextStyle } from 'pixi.js';
 import type { SpellPreviewItem } from '../engine/combat.ts';
 import { gridToScreen, posKey, samePos, type IsoConfig } from '../engine/iso.ts';
-import type { CombatState, CombatUnit } from '../types.ts';
+import type { CombatLogCastPreview, CombatState, CombatUnit } from '../types.ts';
 import type { Particle, RenderContextData, SpellVfx } from './renderTypes.ts';
 
 function cssHex(css: string, fallback = 0xffffff): number {
@@ -189,12 +189,52 @@ function drawTacticalCell(
   }
 }
 
-export function drawTacticalOverlays(g: Graphics, data: RenderContextData, iso: IsoConfig): void {
-  const state = data.combat;
-  if (!state) return;
-  const hw = iso.tileW / 2;
-  const hh = iso.tileH / 2;
-  const sets: TacticalSets = {
+function drawLogCastPreview(
+  g: Graphics,
+  preview: CombatLogCastPreview,
+  iso: IsoConfig,
+  hw: number,
+  hh: number,
+  time: number,
+): void {
+  const col = cssHex(preview.color, 0xf59e0b);
+  const pulse = 0.24 + Math.sin(time * 4.5) * 0.08;
+  for (const cell of preview.area) {
+    const sc = gridToScreen(cell, iso);
+    g.poly(diamond(sc.x, sc.y, hw - 2, hh - 1))
+      .fill({ color: col, alpha: pulse })
+      .stroke({ color: col, alpha: 0.85, width: 2 });
+  }
+  const tSc = gridToScreen(preview.targetPos, iso);
+  g.poly(diamond(tSc.x, tSc.y, hw - 1.5, hh - 0.75))
+    .fill({ color: col, alpha: Math.min(0.45, pulse + 0.14) })
+    .stroke({ color: 0xffffff, alpha: 0.95, width: 2.6 });
+  g.poly(diamond(tSc.x, tSc.y, hw * 0.56, hh * 0.56))
+    .stroke({ color: col, alpha: 0.95, width: 1.8 });
+
+  if (preview.casterPos && !samePos(preview.casterPos, preview.targetPos)) {
+    const cSc = gridToScreen(preview.casterPos, iso);
+    g.moveTo(cSc.x, cSc.y)
+      .lineTo(tSc.x, tSc.y)
+      .stroke({ color: 0xfef08a, alpha: 0.55, width: 2.4 });
+    g.poly(diamond(cSc.x, cSc.y, hw - 3, hh - 1.5))
+      .fill({ color: 0xfacc15, alpha: 0.22 })
+      .stroke({ color: 0xfacc15, alpha: 0.92, width: 2.2 });
+  }
+}
+
+function buildTacticalSets(data: RenderContextData, state: CombatState): TacticalSets {
+  if (data.logCastPreview) {
+    return {
+      rangeMap: new Map<string, boolean>(),
+      aoeSet: new Set<string>(),
+      pathSet: new Set<string>(),
+      prepSet: new Set(state.prepTiles.map(posKey)),
+      threatMoveSet: new Set<string>(),
+      threatAtkSet: new Set<string>(),
+    };
+  }
+  return {
     rangeMap: new Map((data.rangeCells ?? []).map((rc) => [posKey(rc.pos), rc.inLoS])),
     aoeSet: new Set((data.hoverAoE ?? []).map(posKey)),
     pathSet: new Set((data.hoverPath ?? []).map(posKey)),
@@ -202,6 +242,15 @@ export function drawTacticalOverlays(g: Graphics, data: RenderContextData, iso: 
     threatMoveSet: new Set((data.enemyThreat?.moveCells ?? []).map(posKey)),
     threatAtkSet: new Set((data.enemyThreat?.attackCells ?? []).map(posKey)),
   };
+}
+
+export function drawTacticalOverlays(g: Graphics, data: RenderContextData, iso: IsoConfig): void {
+  const state = data.combat;
+  if (!state) return;
+  const hw = iso.tileW / 2;
+  const hh = iso.tileH / 2;
+  const preview = data.logCastPreview;
+  const sets = buildTacticalSets(data, state);
 
   for (let y = 0; y < state.height; y++) {
     for (let x = 0; x < state.width; x++) {
@@ -209,6 +258,11 @@ export function drawTacticalOverlays(g: Graphics, data: RenderContextData, iso: 
       if (tile === 'wall' || tile === 'void') continue;
       drawTacticalCell(g, data, state, sets, x, y, gridToScreen({ x, y }, iso), hw, hh);
     }
+  }
+
+  if (preview) {
+    drawLogCastPreview(g, preview, iso, hw, hh, data.time);
+    return;
   }
 
   if (data.hoverPath && data.hoverPath.length > 0 && data.activeUnitId) {

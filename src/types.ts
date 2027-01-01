@@ -209,12 +209,25 @@ export type AuraKind =
   | 'tidal_renewal'
   | 'draconic_fervor';
 
+export type EffectSourceKind = 'spell' | 'passive' | 'hazard' | 'elite' | 'boss' | 'zone';
+
+export interface CombatLogCastPreview {
+  casterPos?: GridPos;
+  targetPos: GridPos;
+  area: GridPos[];
+  color: string;
+  spellId?: string;
+  kind: 'cast' | 'trigger';
+}
+
 export interface UnitAura {
   kind: AuraKind;
   radius: number;
   value: number;
   turnsLeft: number;
   passive?: boolean;
+  sourceSpellId?: string;
+  sourceKind?: EffectSourceKind;
 }
 
 export interface StatusEffect {
@@ -227,6 +240,8 @@ export interface StatusEffect {
   apHalved?: boolean;
   escalating?: boolean;
   turnsActive?: number;
+  sourceSpellId?: string;
+  sourceKind?: EffectSourceKind;
 }
 
 export type ZoneEffect =
@@ -677,6 +692,8 @@ export interface Buff {
   amount: number;
   turnsLeft: number;
   sourceId?: string;
+  sourceSpellId?: string;
+  sourceKind?: EffectSourceKind;
 }
 
 export interface ShieldEntry {
@@ -685,6 +702,8 @@ export interface ShieldEntry {
   amount: number;
   /** Undefined means permanent (never expires at end of turn). */
   turnsLeft?: number;
+  sourceSpellId?: string;
+  sourceKind?: EffectSourceKind;
 }
 
 export interface CombatUnit {
@@ -788,6 +807,7 @@ export interface CombatLogGroup {
   headerColor?: string;
   lines: CombatLogEntry[];
   collapsed?: boolean;
+  castPreview?: CombatLogCastPreview;
 }
 
 export type CombatEvent =
@@ -803,18 +823,19 @@ export type CombatEvent =
       isCrit?: boolean;
     }
   | { type: 'heal'; unitId: string; amount: number; element?: ElementId; pos: GridPos }
-  | { type: 'shield'; unitId: string; amount: number; pos: GridPos }
-  | { type: 'buff'; unitId: string; label: string; pos: GridPos }
+  | { type: 'shield'; unitId: string; amount: number; pos: GridPos; duration?: number }
+  | { type: 'buff'; unitId: string; label: string; pos: GridPos; duration?: number }
   | {
       type: 'status';
       unitId: string;
       label: string;
       color: string;
       pos: GridPos;
+      duration?: number;
       drainResult?: { stat: 'ap' | 'mp'; removed: number };
     }
   | { type: 'zone_place'; zoneKind: ZoneKind; name: string; pos: GridPos }
-  | { type: 'zone_trigger'; zoneKind: ZoneKind; name: string; pos: GridPos }
+  | { type: 'zone_trigger'; zoneKind: ZoneKind; name: string; pos: GridPos; area?: GridPos[] }
   | { type: 'tackle'; unitId: string; mpTax: number; apTax: number; pos: GridPos }
   | { type: 'boss_phase'; unitId: string; label: string; pos: GridPos }
   | { type: 'push'; unitId: string; from: GridPos; to: GridPos; collided: boolean }

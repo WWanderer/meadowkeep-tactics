@@ -88,6 +88,7 @@ import {
   type ArenaSilhouette,
   type Blessing,
   type CombatEvent,
+  type CombatLogCastPreview,
   type CombatState,
   type DifficultyId,
   type DungeonId,
@@ -147,6 +148,7 @@ class GameApp {
   private selectedPrepHeroId: string | null = null;
   private hoveredTimelineUnitId: string | null = null;
   private hoveredBoardUnitId: string | null = null;
+  private hoveredLogPreview: CombatLogCastPreview | null = null;
   private enemyActing = false;
   private outcomeHandled = false;
   private runToken = 0;
@@ -165,6 +167,8 @@ class GameApp {
   private shakeTimer = 0;
   private shakeIntensity = 0;
   private panning = false;
+  private panButton = -1;
+  private panMoved = false;
   private panStartX = 0;
   private panStartY = 0;
   private panOrigX = 0;
@@ -298,6 +302,13 @@ class GameApp {
       onHoverTimelineUnit: (unitId) => {
         this.hoveredTimelineUnitId = unitId;
         this.updateInspectPillForUnit(unitId ?? this.hoveredBoardUnitId);
+      },
+      onTogglePinUnit: (unitId) => {
+        const u = this.combat?.units.find((x) => x.id === unitId && x.alive);
+        if (u) this.hud.togglePinUnit(u);
+      },
+      onLogPreviewHover: (preview) => {
+        this.hoveredLogPreview = preview;
       },
       onReadyCombat: () => this.beginCombatPhase(),
       onEndTurn: () => this.handleEndTurn(),
@@ -497,6 +508,8 @@ class GameApp {
       if (e.button === 1 || e.button === 2) {
         e.preventDefault();
         this.panning = true;
+        this.panButton = e.button;
+        this.panMoved = false;
         this.panStartX = e.clientX;
         this.panStartY = e.clientY;
         this.panOrigX = this.renderer.panX;
@@ -504,8 +517,18 @@ class GameApp {
       }
     });
 
-    window.addEventListener('mouseup', () => {
+    window.addEventListener('mouseup', (e) => {
+      if (this.panning && this.panButton === 2 && !this.panMoved && this.mode === 'combat' && this.combat && !this.modalOpen) {
+        const rect = this.canvas.getBoundingClientRect();
+        const cell = screenToGrid(e.clientX - rect.left, e.clientY - rect.top, this.renderer.iso);
+        if (inBounds(cell, this.combat.width, this.combat.height)) {
+          const u = getUnitAt(this.combat, cell);
+          if (u?.alive) this.hud.togglePinUnit(u);
+        }
+      }
       this.panning = false;
+      this.panButton = -1;
+      this.panMoved = false;
     });
 
     this.canvas.addEventListener('mousemove', (e) => this.handleCanvasMouseMove(e));
@@ -537,6 +560,9 @@ class GameApp {
 
   private handleCanvasMouseMove(e: MouseEvent): void {
     if (this.panning) {
+      if (Math.hypot(e.clientX - this.panStartX, e.clientY - this.panStartY) > 5) {
+        this.panMoved = true;
+      }
       this.renderer.panX = this.panOrigX + (e.clientX - this.panStartX);
       this.renderer.panY = this.panOrigY + (e.clientY - this.panStartY);
       return;
@@ -672,6 +698,7 @@ class GameApp {
     this.hoveredTimelineUnitId = null;
     this.hoveredBoardUnitId = null;
     this.selectedSpellId = null;
+    this.hoveredLogPreview = null;
     this.hud.setInspectUnit(null);
     fn();
   }
@@ -697,11 +724,13 @@ class GameApp {
     if (this.mode === 'hub') {
       this.hud.renderHubBottom(hubMap);
       this.hud.renderCombatLog(null);
+      this.hud.syncPinnedUnits(null);
     } else if (this.combat) {
       const active = getActiveUnit(this.combat);
       const heroRef = active?.heroId ? this.save.party.find((h) => h.id === active.heroId) : undefined;
       this.hud.renderCombatBottom(this.combat, this.selectedSpellId, this.enemyActing, heroRef);
       this.hud.renderCombatLog(this.combat.phase === 'active' ? (this.combat.logGroups ?? []) : null);
+      this.hud.syncPinnedUnits(this.combat);
     }
   }
 
@@ -1099,8 +1128,10 @@ class GameApp {
     this.dyingUnits = [];
     this.renderer.panX = 0;
     this.renderer.panY = 0;
+    this.hoveredLogPreview = null;
     this.hud.setInspectUnit(null);
     this.hud.renderCombatLog(null);
+    this.hud.syncPinnedUnits(null);
     this.sound.setTrack('town');
     this.closeModal();
     persistSave(this.save);
@@ -1867,6 +1898,7 @@ class GameApp {
       rangeCells,
       hoverAoE,
       spellPreviews,
+      logCastPreview: this.hoveredLogPreview,
       selectedSpell: spell,
       unitVisualPos: this.unitVisualPos,
       unitAnims: this.unitAnims,

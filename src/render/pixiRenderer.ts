@@ -1035,8 +1035,10 @@ export class PixiRenderer {
     sortable.sort((a, b) => a.depth - b.depth);
     for (const item of sortable) this.entityLayer.addChild(item.node);
     drawSpellVfx(this.vfxGfx, data.vfxList, iso);
-    drawPushArrows(this.vfxGfx, data.spellPreviews, iso);
-    this.emitCombatPathAndPreviewPills(data, state, iso);
+    if (!data.logCastPreview) {
+      drawPushArrows(this.vfxGfx, data.spellPreviews, iso);
+      this.emitCombatPathAndPreviewPills(data, state, iso);
+    }
   }
 
   private seedEmbers(): void {

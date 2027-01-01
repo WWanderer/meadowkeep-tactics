@@ -1050,6 +1050,32 @@ export function getRank3PerkLabel(spell: Spell): string {
   return '+15% Power';
 }
 
+function scalePlaceZoneEffect(
+  eff: Extract<Spell['effects'][number], { kind: 'place_zone' }>,
+  mult: number,
+  perk: string | null,
+): Extract<Spell['effects'][number], { kind: 'place_zone' }> {
+  const scaleZoneList = (list?: typeof eff.effects) =>
+    list?.map((ze) => {
+      if (ze.kind === 'damage' || ze.kind === 'heal' || ze.kind === 'shield') {
+        return { ...ze, amount: Math.round(ze.amount * mult) };
+      }
+      if (ze.kind === 'push' && perk === '+1 Push/Pull') {
+        return { ...ze, tiles: ze.tiles + 1 };
+      }
+      if (ze.kind === 'status' && perk === '+1 Turn') {
+        return { ...ze, duration: ze.duration + 1 };
+      }
+      return ze;
+    });
+  return {
+    ...eff,
+    effects: scaleZoneList(eff.effects) ?? eff.effects,
+    allyEffects: scaleZoneList(eff.allyEffects),
+    enemyEffects: scaleZoneList(eff.enemyEffects),
+  };
+}
+
 export function getScaledSpell(spellId: string, rank = 1): Spell | undefined {
   const base = SPELLS[spellId];
   if (!base) return undefined;
@@ -1106,25 +1132,7 @@ export function getScaledSpell(spellId: string, rank = 1): Spell | undefined {
       return { ...eff, tiles: perk === '+1 Push/Pull' ? eff.tiles + 1 : eff.tiles };
     }
     if (eff.kind === 'place_zone') {
-      const scaleZoneList = (list?: typeof eff.effects) =>
-        list?.map((ze) => {
-          if (ze.kind === 'damage' || ze.kind === 'heal' || ze.kind === 'shield') {
-            return { ...ze, amount: Math.round(ze.amount * mult) };
-          }
-          if (ze.kind === 'push' && perk === '+1 Push/Pull') {
-            return { ...ze, tiles: ze.tiles + 1 };
-          }
-          if (ze.kind === 'status' && perk === '+1 Turn') {
-            return { ...ze, duration: ze.duration + 1 };
-          }
-          return ze;
-        });
-      return {
-        ...eff,
-        effects: scaleZoneList(eff.effects) ?? eff.effects,
-        allyEffects: scaleZoneList(eff.allyEffects),
-        enemyEffects: scaleZoneList(eff.enemyEffects),
-      };
+      return scalePlaceZoneEffect(eff, mult, perk);
     }
     return eff;
   });

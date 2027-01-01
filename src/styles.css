@@ -1788,7 +1788,7 @@ button.danger:hover:not(:disabled) {
   position: fixed;
   top: 54px;
   right: 14px;
-  width: 226px;
+  width: 240px;
   padding: 9px 10px;
   border-radius: 12px;
   background: rgba(22, 23, 26, 0.96);
@@ -1798,6 +1798,43 @@ button.danger:hover:not(:disabled) {
   font-size: 11.5px;
   pointer-events: none;
   z-index: 25;
+}
+.hover-card.pinned {
+  right: auto;
+  pointer-events: auto;
+  border-color: #64748b;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+}
+.hover-card.pinned.highlighted {
+  border-color: #06b6d4;
+  box-shadow: 0 0 0 1.5px rgba(6, 182, 212, 0.55), 0 10px 28px rgba(0, 0, 0, 0.46);
+}
+.hover-card.pinned .hc-head {
+  cursor: grab;
+  user-select: none;
+}
+.hover-card.pinned.dragging .hc-head {
+  cursor: grabbing;
+}
+.hc-close-btn {
+  border: none;
+  background: rgba(58, 61, 69, 0.65);
+  color: #e2e8f0;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.hc-close-btn:hover {
+  background: #dc2626;
+  color: #fff;
 }
 .hc-head {
   display: flex;
@@ -1908,6 +1945,79 @@ button.danger:hover:not(:disabled) {
 .hc-res-val.immune {
   color: #fef08a;
 }
+.hc-effect-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 6px;
+}
+.hc-effect-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: rgba(38, 41, 48, 0.78);
+  border-left: 2.5px solid #64748b;
+  font-size: 10px;
+  line-height: 1.25;
+}
+.hc-effect-row.hc-ef-buff {
+  background: rgba(22, 48, 36, 0.6);
+}
+.hc-effect-row.hc-ef-shield {
+  background: rgba(12, 42, 62, 0.6);
+}
+.hc-effect-row.hc-ef-aura {
+  background: rgba(58, 46, 18, 0.55);
+}
+.hc-ef-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #181a20;
+}
+.hc-ef-icon.fallback {
+  border: 1px solid #64748b;
+  font-size: 11px;
+  line-height: 1;
+}
+.hc-ef-icon .spell-svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+.hc-ef-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #f3efe6;
+}
+.hc-ef-stacks {
+  font-size: 9px;
+  font-weight: 800;
+  color: #fde047;
+  background: rgba(113, 63, 18, 0.75);
+  border: 1px solid rgba(250, 204, 21, 0.5);
+  border-radius: 4px;
+  padding: 0 3px;
+  flex-shrink: 0;
+}
+.hc-ef-dur {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #cbd5e1;
+  flex-shrink: 0;
+  min-width: 16px;
+  text-align: right;
+}
 .hc-chips {
   display: flex;
   flex-wrap: wrap;
@@ -1982,6 +2092,26 @@ button.danger:hover:not(:disabled) {
   gap: 6px;
   font-weight: 600;
   font-size: 11px;
+}
+.log-group-head.has-preview {
+  cursor: pointer;
+  border-radius: 4px;
+  padding: 1px 3px;
+  transition: background 0.12s;
+}
+.log-group-head.has-preview:hover {
+  background: rgba(255, 255, 255, 0.11);
+}
+.log-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.log-preview-cue {
+  font-size: 10px;
+  opacity: 0.7;
+  flex-shrink: 0;
 }
 .log-kind-turn .log-group-head {
   background: rgba(58, 61, 69, 0.45);

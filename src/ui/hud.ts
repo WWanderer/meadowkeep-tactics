@@ -55,11 +55,14 @@ import {
 import { drawHeroPortrait, drawUnitPortrait } from '../render/sprites.ts';
 import {
   type Blessing,
+  type BuffStat,
+  type CombatLogCastPreview,
   type CombatLogGroup,
   type CombatState,
   type CombatUnit,
   type DifficultyId,
   type DungeonId,
+  type EffectSourceKind,
   ELEMENT_ORDER,
   type ElementId,
   ELEMENTS,
@@ -101,6 +104,8 @@ export interface HudCallbacks {
   onEnterDungeon: (dungeonId?: DungeonId, difficulty?: DifficultyId) => void;
   onSelectSpell: (spellId: string | null) => void;
   onHoverTimelineUnit: (unitId: string | null) => void;
+  onTogglePinUnit?: (unitId: string) => void;
+  onLogPreviewHover?: (preview: CombatLogCastPreview | null) => void;
   onReadyCombat: () => void;
   onEndTurn: () => void;
   onRetreatDungeon: () => void;
@@ -169,6 +174,160 @@ function parseSetFilter(val: string): 'all' | SetId {
   return Object.values(ITEM_SETS).find((s) => s.id === val)?.id ?? 'all';
 }
 
+export interface InspectEffectRow {
+  kind: 'passive' | 'aura' | 'shield' | 'status' | 'buff';
+  summary: string;
+  stacks?: number;
+  turnsLeft?: number;
+  sourceSpellId?: string;
+  sourceKind?: EffectSourceKind;
+  spellName?: string;
+  accentColor: string;
+}
+
+const AURA_LABELS: Record<NonNullable<CombatUnit['activeAura']>['kind'], string> = {
+  protection: 'Protection Aura',
+  dread: 'Dread Aura',
+  sanctuary: 'Sanctuary Aura',
+  overgrowth: 'Overgrowth Aura',
+  tidal_renewal: 'Tidal Renewal',
+  draconic_fervor: 'Draconic Fervor',
+};
+
+function resolveSpellForUnit(unit: CombatUnit, spellId: string | undefined): Spell | undefined {
+  if (!spellId) return undefined;
+  return SPELLS[spellId] ?? unit.customSpells?.[spellId];
+}
+
+interface BuffGroup {
+  sourceKey?: string;
+  sourceSpellId?: string;
+  sourceKind?: EffectSourceKind;
+  turnsLeft: number;
+  statSums: Map<BuffStat, number>;
+  statCounts: Map<BuffStat, number>;
+}
+
+function buffGroupToRow(unit: CombatUnit, g: BuffGroup): InspectEffectRow {
+  const stacks = Math.max(1, ...g.statCounts.values());
+  const parts = Array.from(g.statSums.entries()).map(([stat, total]) => buffLabel(stat, total));
+  const sp = resolveSpellForUnit(unit, g.sourceSpellId ?? g.sourceKey);
+  if (sp && g.sourceKey) {
+    const dmgBonus = sp.effects.find((e) => e.kind === 'damage' && e.bonusDmgPerBuffSource?.sourceId === g.sourceKey);
+    if (dmgBonus?.kind === 'damage' && dmgBonus.bonusDmgPerBuffSource) {
+      parts.push(`+${dmgBonus.bonusDmgPerBuffSource.amount * stacks} Base Dmg`);
+    }
+  }
+  const accent = sp?.element && sp.element !== 'neutral' ? ELEMENTS[sp.element].color : '#ca8a04';
+  return {
+    kind: 'buff',
+    summary: parts.join(', '),
+    ...(stacks > 1 ? { stacks } : {}),
+    turnsLeft: g.turnsLeft,
+    ...(g.sourceSpellId ? { sourceSpellId: g.sourceSpellId } : {}),
+    ...(g.sourceKind ? { sourceKind: g.sourceKind } : {}),
+    ...(sp?.name ? { spellName: sp.name } : {}),
+    accentColor: accent,
+  };
+}
+
+function buildGroupedBuffRows(unit: CombatUnit): InspectEffectRow[] {
+  const groups = new Map<string, BuffGroup>();
+  for (const bf of unit.buffs) {
+    const sourceKey = bf.sourceSpellId ?? bf.sourceId;
+    const key = sourceKey ? `${sourceKey}::${bf.turnsLeft}` : `__anon::${bf.stat}::${bf.turnsLeft}`;
+    let g = groups.get(key);
+    if (!g) {
+      const inferredSpellId = bf.sourceSpellId ?? (bf.sourceId && resolveSpellForUnit(unit, bf.sourceId) ? bf.sourceId : undefined);
+      g = {
+        sourceKey,
+        sourceSpellId: inferredSpellId,
+        sourceKind: bf.sourceKind,
+        turnsLeft: bf.turnsLeft,
+        statSums: new Map(),
+        statCounts: new Map(),
+      };
+      groups.set(key, g);
+    } else {
+      g.sourceSpellId ??= bf.sourceSpellId;
+      g.sourceKind ??= bf.sourceKind;
+    }
+    g.statSums.set(bf.stat, (g.statSums.get(bf.stat) ?? 0) + bf.amount);
+    g.statCounts.set(bf.stat, (g.statCounts.get(bf.stat) ?? 0) + 1);
+  }
+  return Array.from(groups.values()).map((g) => buffGroupToRow(unit, g));
+}
+
+function buildAuraEffectRow(unit: CombatUnit): InspectEffectRow | null {
+  const aura = unit.activeAura;
+  if (!aura) return null;
+  const sp = resolveSpellForUnit(unit, aura.sourceSpellId);
+  return {
+    kind: 'aura',
+    summary: AURA_LABELS[aura.kind],
+    ...(aura.passive ? {} : { turnsLeft: aura.turnsLeft }),
+    ...(aura.sourceSpellId ? { sourceSpellId: aura.sourceSpellId } : {}),
+    ...(aura.sourceKind ? { sourceKind: aura.sourceKind } : {}),
+    ...(sp?.name ? { spellName: sp.name } : {}),
+    accentColor: '#eab308',
+  };
+}
+
+function buildShieldEffectRow(unit: CombatUnit, sh: NonNullable<CombatUnit['shieldTimers']>[number]): InspectEffectRow {
+  const srcSpellId = sh.sourceSpellId ?? (resolveSpellForUnit(unit, sh.sourceId) ? sh.sourceId : undefined);
+  const sp = resolveSpellForUnit(unit, srcSpellId);
+  return {
+    kind: 'shield',
+    summary: sp ? `${sh.amount} Shield` : `${sh.label}: ${sh.amount}`,
+    ...(sh.turnsLeft !== undefined ? { turnsLeft: sh.turnsLeft } : {}),
+    ...(srcSpellId ? { sourceSpellId: srcSpellId } : {}),
+    ...(sh.sourceKind ? { sourceKind: sh.sourceKind } : {}),
+    ...(sp?.name ? { spellName: sp.name } : {}),
+    accentColor: '#38bdf8',
+  };
+}
+
+export function buildInspectEffectRows(unit: CombatUnit): InspectEffectRow[] {
+  const rows: InspectEffectRow[] = [];
+  const bPassive = getBerserkerPassive(unit);
+  if (bPassive.dmgBonusPct > 0) {
+    rows.push({
+      kind: 'passive',
+      summary: `+${Math.round(bPassive.dmgBonusPct * 100)}% DMG · +${Math.round(bPassive.dmgReductionPct * 100)}% Res`,
+      sourceKind: 'passive',
+      accentColor: '#dc2626',
+    });
+  }
+  const auraRow = buildAuraEffectRow(unit);
+  if (auraRow) rows.push(auraRow);
+  for (const sh of unit.shieldTimers ?? []) rows.push(buildShieldEffectRow(unit, sh));
+  for (const st of unit.statuses) {
+    const sp = resolveSpellForUnit(unit, st.sourceSpellId);
+    rows.push({
+      kind: 'status',
+      summary: statusLabel(st.kind, st.value, st.element),
+      turnsLeft: st.turnsLeft,
+      ...(st.sourceSpellId ? { sourceSpellId: st.sourceSpellId } : {}),
+      ...(st.sourceKind ? { sourceKind: st.sourceKind } : {}),
+      ...(sp?.name ? { spellName: sp.name } : {}),
+      accentColor: st.element ? ELEMENTS[st.element].color : '#94a3b8',
+    });
+  }
+  rows.push(...buildGroupedBuffRows(unit));
+  return rows;
+}
+
+function effectFallbackGlyph(row: InspectEffectRow): string {
+  if (row.sourceKind === 'hazard') return '⚠️';
+  if (row.sourceKind === 'elite') return '⭐';
+  if (row.sourceKind === 'boss') return '👑';
+  if (row.kind === 'passive') return '🩸';
+  if (row.kind === 'aura') return '✨';
+  if (row.kind === 'shield') return '🛡️';
+  if (row.kind === 'buff') return '▲';
+  return '●';
+}
+
 export class HudView {
   private topEl = mustEl('hud-top');
   private bottomEl = mustEl('hud-bottom');
@@ -179,6 +338,9 @@ export class HudView {
   private audioOpen = false;
   private logCollapsed = false;
   private logGroupCollapsed = new Map<number, boolean>();
+  private pinnedCards = new Map<string, { el: HTMLElement; x: number; y: number; zIndex: number }>();
+  private nextPinnedZ = 60;
+  private hoveredUnitId: string | null = null;
   private selectedPartyHeroId: string | null = null;
   private selectedRosterHeroId: string | null = null;
   private pendingSwapInHeroId: string | null = null;
@@ -383,6 +545,7 @@ export class HudView {
   public renderCombatLog(groups: CombatLogGroup[] | null): void {
     let el = document.getElementById('combat-log-el');
     if (!groups) {
+      this.cb.onLogPreviewHover?.(null);
       el?.remove();
       return;
     }
@@ -400,14 +563,18 @@ export class HudView {
     }
     el.classList.toggle('collapsed', this.logCollapsed);
 
+    const groupById = new Map<number, CombatLogGroup>();
     const bodyHtml = groups.length
       ? groups
           .map((g) => {
+            groupById.set(g.id, g);
             const hasLines = g.lines.length > 0;
+            const hasPreview = Boolean(g.castPreview);
             const isCol = this.logGroupCollapsed.get(g.id) ?? false;
             const toggleBtn = hasLines
               ? `<button type="button" class="log-group-toggle" data-log-group="${g.id}">${isCol ? '▾' : '▴'}</button>`
               : '';
+            const previewCue = hasPreview ? `<span class="log-preview-cue" aria-hidden="true">⌖</span>` : '';
             const linesHtml =
               hasLines && !isCol
                 ? `<div class="log-group-lines">${g.lines
@@ -419,8 +586,8 @@ export class HudView {
                 : '';
             return `
               <div class="log-group log-kind-${g.headerKind}">
-                <div class="log-group-head" style="${g.headerColor ? `color:${g.headerColor}` : ''}">
-                  <span>${escapeHtml(g.header)}</span>
+                <div class="log-group-head${hasPreview ? ' has-preview' : ''}" data-log-group-id="${g.id}" style="${g.headerColor ? `color:${g.headerColor}` : ''}">
+                  <span class="log-group-title">${previewCue}${escapeHtml(g.header)}</span>
                   ${toggleBtn}
                 </div>
                 ${linesHtml}
@@ -440,6 +607,7 @@ export class HudView {
 
     el.querySelector('#combat-log-toggle')?.addEventListener('click', () => {
       this.logCollapsed = !this.logCollapsed;
+      if (this.logCollapsed) this.cb.onLogPreviewHover?.(null);
       this.renderCombatLog(groups);
     });
     el.querySelectorAll<HTMLButtonElement>('.log-group-toggle').forEach((btn) => {
@@ -450,6 +618,13 @@ export class HudView {
         this.renderCombatLog(groups);
       });
     });
+    el.querySelectorAll<HTMLElement>('.log-group-head.has-preview').forEach((head) => {
+      const gid = Number(head.dataset.logGroupId);
+      const preview = groupById.get(gid)?.castPreview ?? null;
+      if (!preview) return;
+      head.addEventListener('mouseenter', () => this.cb.onLogPreviewHover?.(preview));
+      head.addEventListener('mouseleave', () => this.cb.onLogPreviewHover?.(null));
+    });
 
     const bodyEl = el.querySelector<HTMLElement>('.combat-log-body');
     if (bodyEl && wasNearBottom) {
@@ -457,25 +632,26 @@ export class HudView {
     }
   }
 
+  private renderEffectRowIcon(unit: CombatUnit, row: InspectEffectRow): string {
+    const sp = resolveSpellForUnit(unit, row.sourceSpellId);
+    if (sp) {
+      return `<span class="hc-ef-icon">${getSpellIconSvg(sp.id, sp.element, sp.effects)}</span>`;
+    }
+    return `<span class="hc-ef-icon fallback" style="border-color:${row.accentColor}">${effectFallbackGlyph(row)}</span>`;
+  }
+
   private buildInspectUnitChips(unit: CombatUnit): string {
-    const bPassive = getBerserkerPassive(unit);
-    const passiveChip = bPassive.dmgBonusPct > 0
-      ? `<span class="hc-chip" style="border-color:#dc2626;color:#fca5a5">🩸 +${Math.round(bPassive.dmgBonusPct * 100)}% DMG · +${Math.round(bPassive.dmgReductionPct * 100)}% Res</span>`
-      : '';
-    const auraName = !unit.activeAura ? '' : unit.activeAura.kind === 'protection' ? 'Protection' : unit.activeAura.kind === 'dread' ? 'Dread' : 'Sanctuary';
-    const auraChip = unit.activeAura
-      ? `<span class="hc-chip buff" style="border-color:#eab308">✨ ${auraName} Aura (${unit.activeAura.turnsLeft}t)</span>`
-      : '';
-    const shields = (unit.shieldTimers ?? []).map(
-      (sh) => `<span class="hc-chip" style="border-color:#38bdf8;color:#bae6fd">🛡 ${escapeHtml(sh.label)}: ${sh.amount}${sh.turnsLeft !== undefined ? ` (${sh.turnsLeft}t)` : ''}</span>`,
-    );
-    const statuses = unit.statuses.map(
-      (st) => `<span class="hc-chip" style="border-color:${st.element ? ELEMENTS[st.element].color : '#94a3b8'}">${escapeHtml(statusLabel(st.kind, st.value, st.element))} (${st.turnsLeft}t)</span>`,
-    );
-    const buffs = unit.buffs.map(
-      (bf) => `<span class="hc-chip buff">${escapeHtml(buffLabel(bf.stat, bf.amount))} (${bf.turnsLeft}t)</span>`,
-    );
-    return [passiveChip, auraChip, ...shields, ...statuses, ...buffs].filter(Boolean).join('');
+    const rows = buildInspectEffectRows(unit);
+    if (!rows.length) return '';
+    return rows
+      .map((row) => {
+        const tooltip = row.spellName ?? resolveSpellForUnit(unit, row.sourceSpellId)?.name;
+        const titleAttr = tooltip ? ` title="${escapeHtml(tooltip)}"` : '';
+        const stacksHtml = row.stacks && row.stacks > 1 ? `<span class="hc-ef-stacks">×${row.stacks}</span>` : '';
+        const durHtml = row.turnsLeft !== undefined ? `<span class="hc-ef-dur">${row.turnsLeft}t</span>` : '';
+        return `<div class="hc-effect-row hc-ef-${row.kind}" style="border-left-color:${row.accentColor}"${titleAttr}>${this.renderEffectRowIcon(unit, row)}<span class="hc-ef-text">${escapeHtml(row.summary)}</span>${stacksHtml}${durHtml}</div>`;
+      })
+      .join('');
   }
 
   private buildInspectRoleBadge(unit: CombatUnit): string {
@@ -511,30 +687,14 @@ export class HudView {
     return el;
   }
 
-  public setInspectUnit(unit: CombatUnit | null, tileInfo?: TileInspectInfo | null): void {
-    if (!unit && !tileInfo) {
-      document.getElementById('unit-inspect-pill')?.remove();
-      return;
-    }
-    const el = this.ensureInspectPill();
-    if (!unit && tileInfo) {
-      el.innerHTML = `
-        <div class="hc-head">
-          <span class="hc-dot" style="background:${tileInfo.accent}"></span>
-          <strong class="hc-name">${escapeHtml(tileInfo.title)}</strong>
-        </div>
-        ${tileInfo.lines.map((l) => `<div class="hc-trait">${escapeHtml(l)}</div>`).join('')}
-      `;
-      return;
-    }
-    if (!unit) return;
+  private buildUnitCardInnerHtml(unit: CombatUnit, tileInfo: TileInspectInfo | null, pinned: boolean): string {
     const isPlayer = unit.team === 'player';
     const dotColor = isPlayer ? '#16a34a' : '#dc2626';
     const roleBadge = this.buildInspectRoleBadge(unit);
     const heavyTag = isHeavyLocker(unit) ? ' <span title="Heavy Locker">🔒</span>' : '';
     const shieldHtml = unit.shield > 0 ? `<span class="hc-shield">🛡 ${unit.shield}</span>` : '';
     const resGrid = this.buildInspectResGrid(unit, isPlayer);
-    const statusChips = this.buildInspectUnitChips(unit);
+    const effectRowsHtml = this.buildInspectUnitChips(unit);
 
     const enemySpellsHtml = !isPlayer
       ? `<div class="hc-section">Spells</div><div class="hc-spells">${unit.spellIds
@@ -566,11 +726,12 @@ export class HudView {
       ? `<div class="hc-boss-mech">${escapeHtml(bossMechText)}</div>`
       : '';
 
-    el.innerHTML = `
+    const closeBtn = pinned ? `<button type="button" class="hc-close-btn" title="Unpin">×</button>` : '';
+    return `
       <div class="hc-head">
         <span class="hc-dot" style="background:${dotColor}"></span>
         <strong class="hc-name">${escapeHtml(unit.name)}</strong>${roleBadge}
-        <span class="hc-lv">Lv.${unit.level}</span>
+        <span class="hc-lv">Lv.${unit.level}</span>${closeBtn}
       </div>
       ${eliteModHtml}${bossMechHtml}${traitHtml}
       <div class="hc-top-row">
@@ -578,15 +739,137 @@ export class HudView {
           <div class="hc-hp">❤ ${unit.hp}/${unit.maxHp} ${shieldHtml}</div>
           <div class="hc-res-inline">⚡ ${unit.ap} &nbsp; 🥾 ${unit.mp} &nbsp; 🎭 ${getEffectiveGuile(unit)} &nbsp; 🪝 ${getEffectiveTackle(unit)} &nbsp; 💨 ${getEffectiveFlee(unit)}${heavyTag}</div>
         </div>
-        <canvas id="hc-portrait" class="hc-portrait" width="44" height="44"></canvas>
+        <canvas class="hc-portrait" width="44" height="44"></canvas>
       </div>
       <div class="hc-section">RES.%</div>
       <div class="hc-res-grid">${resGrid}</div>
-      ${statusChips ? `<div class="hc-chips">${statusChips}</div>` : ''}
+      ${effectRowsHtml ? `<div class="hc-effect-list">${effectRowsHtml}</div>` : ''}
       ${tileInfo ? `<div class="hc-trait" style="margin-top:6px;border-top:1px solid #2e3138;padding-top:5px;"><strong style="color:${tileInfo.accent}">${escapeHtml(tileInfo.title)}</strong>: ${escapeHtml(tileInfo.lines.join(' · '))}</div>` : ''}
       ${enemySpellsHtml}
     `;
-    const pc = el.querySelector<HTMLCanvasElement>('#hc-portrait');
+  }
+
+  private renderPinnedCardBody(el: HTMLElement, unit: CombatUnit): void {
+    el.innerHTML = this.buildUnitCardInnerHtml(unit, null, true);
+    const pc = el.querySelector<HTMLCanvasElement>('.hc-portrait');
+    if (pc) drawUnitPortrait(pc, unit);
+    el.querySelector('.hc-close-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.removePinnedCard(unit.id);
+    });
+  }
+
+  private removePinnedCard(unitId: string): void {
+    const entry = this.pinnedCards.get(unitId);
+    if (!entry) return;
+    entry.el.remove();
+    this.pinnedCards.delete(unitId);
+  }
+
+  public togglePinUnit(unit: CombatUnit): void {
+    if (this.pinnedCards.has(unit.id)) {
+      this.removePinnedCard(unit.id);
+      return;
+    }
+    const cardW = 240;
+    const step = 22;
+    const idx = this.pinnedCards.size;
+    const rawX = window.innerWidth - cardW - 14 - (idx % 6) * step;
+    const rawY = 54 + (idx % 8) * step;
+    const x = Math.max(8, Math.min(window.innerWidth - cardW, rawX));
+    const y = Math.max(8, Math.min(window.innerHeight - 120, rawY));
+    const zIndex = this.nextPinnedZ++;
+
+    const el = document.createElement('div');
+    el.className = 'hover-card pinned';
+    el.dataset.unitId = unit.id;
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+    el.style.zIndex = `${zIndex}`;
+    const entry = { el, x, y, zIndex };
+
+    el.addEventListener('mousedown', (e) => {
+      entry.zIndex = this.nextPinnedZ++;
+      el.style.zIndex = `${entry.zIndex}`;
+      const target = e.target;
+      if (!(target instanceof HTMLElement) || !target.closest('.hc-head') || target.closest('.hc-close-btn')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const origX = entry.x;
+      const origY = entry.y;
+      el.classList.add('dragging');
+      const onMove = (ev: MouseEvent) => {
+        const w = el.offsetWidth || cardW;
+        const h = Math.min(el.offsetHeight || 160, window.innerHeight - 16);
+        entry.x = Math.max(4, Math.min(window.innerWidth - w - 4, origX + (ev.clientX - startX)));
+        entry.y = Math.max(4, Math.min(window.innerHeight - h - 4, origY + (ev.clientY - startY)));
+        el.style.left = `${entry.x}px`;
+        el.style.top = `${entry.y}px`;
+      };
+      const onUp = () => {
+        el.classList.remove('dragging');
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    });
+
+    this.pinnedCards.set(unit.id, entry);
+    document.getElementById('app')?.appendChild(el);
+    this.renderPinnedCardBody(el, unit);
+    if (this.hoveredUnitId === unit.id) {
+      el.classList.add('highlighted');
+      document.getElementById('unit-inspect-pill')?.remove();
+    }
+  }
+
+  public syncPinnedUnits(combat: CombatState | null): void {
+    if (!combat || (combat.phase !== 'active' && combat.phase !== 'prep')) {
+      for (const id of Array.from(this.pinnedCards.keys())) {
+        this.removePinnedCard(id);
+      }
+      return;
+    }
+    for (const [unitId, entry] of Array.from(this.pinnedCards.entries())) {
+      const u = combat.units.find((x) => x.id === unitId && x.alive);
+      if (!u) {
+        this.removePinnedCard(unitId);
+        continue;
+      }
+      this.renderPinnedCardBody(entry.el, u);
+    }
+  }
+
+  public setInspectUnit(unit: CombatUnit | null, tileInfo?: TileInspectInfo | null): void {
+    this.hoveredUnitId = unit?.id ?? null;
+    for (const [id, entry] of this.pinnedCards.entries()) {
+      entry.el.classList.toggle('highlighted', Boolean(unit && id === unit.id));
+    }
+    if (unit && this.pinnedCards.has(unit.id)) {
+      document.getElementById('unit-inspect-pill')?.remove();
+      return;
+    }
+    if (!unit && !tileInfo) {
+      document.getElementById('unit-inspect-pill')?.remove();
+      return;
+    }
+    const el = this.ensureInspectPill();
+    if (!unit && tileInfo) {
+      el.innerHTML = `
+        <div class="hc-head">
+          <span class="hc-dot" style="background:${tileInfo.accent}"></span>
+          <strong class="hc-name">${escapeHtml(tileInfo.title)}</strong>
+        </div>
+        ${tileInfo.lines.map((l) => `<div class="hc-trait">${escapeHtml(l)}</div>`).join('')}
+      `;
+      return;
+    }
+    if (!unit) return;
+    el.innerHTML = this.buildUnitCardInnerHtml(unit, tileInfo ?? null, false);
+    const pc = el.querySelector<HTMLCanvasElement>('.hc-portrait');
     if (pc) drawUnitPortrait(pc, unit);
   }
 
@@ -765,6 +1048,10 @@ export class HudView {
     this.bottomEl.querySelectorAll<HTMLElement>('.tl-unit').forEach((el) => {
       el.addEventListener('mouseenter', () => this.cb.onHoverTimelineUnit(el.dataset.unitId ?? null));
       el.addEventListener('mouseleave', () => this.cb.onHoverTimelineUnit(null));
+      el.addEventListener('click', () => {
+        const uid = el.dataset.unitId;
+        if (uid) this.cb.onTogglePinUnit?.(uid);
+      });
     });
   }
 

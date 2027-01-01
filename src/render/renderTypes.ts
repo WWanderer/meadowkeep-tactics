@@ -1,6 +1,6 @@
 import type { LockPenalty, SpellPreviewItem } from '../engine/combat.ts';
 import type { RangeCellInfo } from '../engine/grid.ts';
-import type { CombatState, CombatUnit, GridPos, HubMap, IsoFacing, Quest, Spell } from '../types.ts';
+import type { CombatLogCastPreview, CombatState, CombatUnit, GridPos, HubMap, IsoFacing, Quest, Spell } from '../types.ts';
 import type { UnitAnimState } from './sprites.ts';
 
 export interface FloatingText {
@@ -71,6 +71,7 @@ export interface RenderContextData {
   rangeCells?: RangeCellInfo[];
   hoverAoE?: GridPos[];
   spellPreviews?: SpellPreviewItem[];
+  logCastPreview?: CombatLogCastPreview | null;
   selectedSpell?: Spell | null;
   unitVisualPos: Map<string, GridPos>;
   unitAnims: Map<string, UnitAnimState>;
